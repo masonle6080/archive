@@ -3,6 +3,7 @@ import type { EntrySort, EntrySummary } from '../../../shared/types'
 import { formatListDate, groupByDate, parseDbDate, type DateGroup } from '@renderer/lib/date'
 import { ComposeIcon, SortIcon } from '@renderer/components/icons'
 import { useWindowFocused } from '@renderer/lib/use-window-focused'
+import { SearchField } from '@renderer/components/SearchField'
 import { ENTRY_DRAG_TYPE } from '@renderer/lib/drag'
 import {
   extendBy,
@@ -30,6 +31,19 @@ export interface ListItem {
   folderId?: number | null
   /** A short note at the end of the title line, e.g. the days before a purge. */
   badge?: string
+}
+
+/** The id of the list's listbox, for moving the focus to it. */
+export const ENTRY_LIST_ID = 'entry-list'
+
+/** The list's search field (Cmd+F): it filters the rows by title and body text. */
+export interface ListSearch {
+  query: string
+  onChange: (query: string) => void
+  /** Move the focus into the field (Cmd+F, the editor's Search button). */
+  focusRequested: boolean
+  /** The field took the focus that was requested. */
+  onFocused: () => void
 }
 
 /** Entry summaries as list rows, dated by the field the list sorts or groups by. */
@@ -132,7 +146,8 @@ export function EntryList({
   onItemContextMenu,
   emptyText,
   insetForTrafficLights,
-  leadingTools
+  leadingTools,
+  search
 }: {
   title: string
   items: ListItem[] | null
@@ -157,8 +172,12 @@ export function EntryList({
   /** The sidebar is hidden, so the toolbar starts after the traffic lights. */
   insetForTrafficLights: boolean
   leadingTools?: React.ReactNode
+  /** The search field; absent for a list that cannot be searched. */
+  search?: ListSearch
 }): JSX.Element {
   const listRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const filtering = !!search && search.query.trim() !== ''
   const [listFocused, setListFocused] = useState(false)
   const [scrolled, setScrolled] = useState(false)
   const windowFocused = useWindowFocused()
@@ -183,7 +202,37 @@ export function EntryList({
     document.getElementById(`entry-row-${selectedId}`)?.scrollIntoView({ block: 'nearest' })
   }, [selectedId])
 
+  // Cmd+F (Edit → Find) and the editor's Search button: into the field,
+  // with its text selected so typing replaces it.
+  const focusRequested = !!search?.focusRequested
+  const onSearchFocused = search?.onFocused
+  useEffect(() => {
+    if (!focusRequested || !searchRef.current) return
+    searchRef.current.focus()
+    searchRef.current.select()
+    onSearchFocused?.()
+  }, [focusRequested, onSearchFocused])
+
+  // Esc in the field: clear the filter and go back to the list.
+  function endSearch(): void {
+    search?.onChange('')
+    listRef.current?.focus()
+  }
+
+  // Down arrow in the field: into the results, on the open row or the first.
+  function enterResults(): void {
+    listRef.current?.focus()
+    if (items && items.length > 0 && (selectedId === null || !order.includes(selectedId))) {
+      onSelectionChange(selectOne(items[0].id))
+    }
+  }
+
   function handleKeyDown(e: React.KeyboardEvent): void {
+    if (e.key === 'Escape' && filtering) {
+      e.preventDefault()
+      search?.onChange('')
+      return
+    }
     if (!items || items.length === 0) return
     if ((e.key === 'Backspace' || e.key === 'Delete') && !e.altKey && !e.ctrlKey && !e.shiftKey) {
       e.preventDefault()
@@ -245,7 +294,7 @@ export function EntryList({
         className={[
           'toolbar gap-1 pr-2.5',
           insetForTrafficLights ? 'pl-[84px]' : 'pl-[18px]',
-          scrolled ? 'border-b-hairline' : ''
+          scrolled && !search ? 'border-b-hairline' : ''
         ].join(' ')}
       >
         {leadingTools}
@@ -253,7 +302,7 @@ export function EntryList({
           <h1 className="truncate text-[13px] font-bold leading-4">{title}</h1>
           {items && (
             <p className="truncate text-[11px] leading-[14px] text-label-2">
-              {items.length} {items.length === 1 ? 'entry' : 'entries'}
+              {items.length} {filtering ? (items.length === 1 ? 'result' : 'results') : items.length === 1 ? 'entry' : 'entries'}
             </p>
           )}
         </div>
@@ -280,9 +329,22 @@ export function EntryList({
           </button>
         )}
       </div>
+      {search && (
+        <div className={['flex-none px-2.5 pb-2', scrolled ? 'border-b-hairline' : ''].join(' ')}>
+          <SearchField
+            ref={searchRef}
+            value={search.query}
+            onChange={search.onChange}
+            onEscape={endSearch}
+            onArrowDown={enterResults}
+            label={`Search ${title}`}
+          />
+        </div>
+      )}
 
       <div
         ref={listRef}
+        id={ENTRY_LIST_ID}
         role="listbox"
         tabIndex={0}
         aria-label={title}
@@ -296,7 +358,9 @@ export function EntryList({
       >
         {banner}
         {items && items.length === 0 && (
-          <p className="mt-24 text-center text-[13px] text-label-3">{emptyText}</p>
+          <p className="mt-24 text-center text-[13px] text-label-3" role="status">
+            {filtering ? 'No Results' : emptyText}
+          </p>
         )}
         {groups.map((group) => (
           <div key={group.label || 'all'}>

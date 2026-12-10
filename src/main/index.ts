@@ -23,6 +23,7 @@ import type {
   EntrySort,
   LastOpen,
   PopupMenuItem,
+  SearchScope,
   Settings,
   ThemeSource
 } from '../shared/types'
@@ -62,6 +63,13 @@ function flushWindow(win: BrowserWindow): Promise<void> {
 
 function flushAllWindows(): Promise<void> {
   return Promise.all(BrowserWindow.getAllWindows().map(flushWindow)).then(() => undefined)
+}
+
+// App shortcuts the main process takes before the page sees them; see
+// browser-window-created. Each sends the same channel as its menu item.
+const APP_KEYS: Record<string, string> = {
+  f: 'menu:find',
+  k: 'menu:quick-open'
 }
 
 // Set once the renderers have saved for a quit; the quit then goes ahead.
@@ -234,7 +242,20 @@ function buildMenu(): void {
         { role: 'cut' as const },
         { role: 'copy' as const },
         { role: 'paste' as const },
-        { role: 'selectAll' as const }
+        { role: 'selectAll' as const },
+        { type: 'separator' as const },
+        // Find filters the entry list (#16), also from the editor. Find in
+        // the open entry is not built.
+        {
+          label: 'Find',
+          submenu: [
+            {
+              label: 'Find…',
+              accelerator: 'CmdOrCtrl+F',
+              click: () => send('menu:find')
+            }
+          ]
+        }
       ]
     },
     {
@@ -248,6 +269,13 @@ function buildMenu(): void {
             checked: nativeTheme.themeSource === source,
             click: () => setTheme(source)
           }))
+        },
+        { type: 'separator' as const },
+        // Shift+Cmd+K is the editor's link field, so Cmd+K stays free.
+        {
+          label: 'Quick Open…',
+          accelerator: 'CmdOrCtrl+K',
+          click: () => send('menu:quick-open')
         },
         { type: 'separator' as const },
         {
@@ -338,6 +366,16 @@ app.whenReady().then(async () => {
   app.on('browser-window-created', (_, window) => {
     window.webContents.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown') return
+      // Find (Cmd+F) and Quick Open (Cmd+K) act on the app, not the focused
+      // field. The page sees a key before the menu does, so the editor could
+      // take it; this sends the menu command before the page sees the key.
+      const command = input.meta && !input.control && !input.alt && !input.shift
+      const appKey = command ? APP_KEYS[input.key.toLowerCase()] : undefined
+      if (appKey) {
+        event.preventDefault()
+        window.webContents.send(appKey)
+        return
+      }
       if (is.dev && input.code === 'F12') {
         window.webContents.toggleDevTools()
         event.preventDefault()
@@ -416,6 +454,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('settings:update', (_event, patch: Partial<Settings>) => updateSettings(patch))
   ipcMain.handle('entries:list', (_event, folderId: number | null, sort?: EntrySort) =>
     archive.entries.list(folderId, sort)
+  )
+  ipcMain.handle('entries:search', (_event, query: string, scope: SearchScope, sort?: EntrySort) =>
+    archive.entries.search(query, scope, sort)
   )
   ipcMain.handle('entries:listTrashed', () => archive.entries.listTrashed())
   ipcMain.handle('entries:get', (_event, id: number) => archive.entries.get(id))

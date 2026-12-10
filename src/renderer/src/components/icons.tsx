@@ -148,3 +148,11 @@ export const ChevronUpDownIcon = (p: IconProps): JSX.Element => (
     <path d="m5 6 3-3 3 3M5 10l3 3 3-3" />
   </Icon>
 )
+
+/** xmark.circle.fill (a search field's clear button) */
+export const ClearIcon = ({ size = 16, className }: IconProps): JSX.Element => (
+  <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden className={className}>
+    <circle cx="8" cy="8" r="7" fill="currentColor" />
+    <path d="m5.6 5.6 4.8 4.8m0-4.8-4.8 4.8" stroke="rgb(var(--content))" strokeWidth={1.4} strokeLinecap="round" />
+  </svg>
+)

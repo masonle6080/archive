@@ -18,6 +18,12 @@ export interface EntrySummary {
 /** How the entry list is sorted. */
 export type EntrySort = 'modified' | 'created' | 'title'
 
+/**
+ * The entries a search looks in: every entry, one folder, or the journal
+ * (what Today lists). Trashed entries are never searched.
+ */
+export type SearchScope = { kind: 'all' } | { kind: 'folder'; id: number } | { kind: 'journal' }
+
 export interface Entry extends Omit<EntrySummary, 'preview'> {
   /** Markdown. Media live inline as `archive-media://<file>` references. */
   body: string

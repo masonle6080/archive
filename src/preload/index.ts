@@ -14,6 +14,7 @@ import type {
   PopupMenuItem,
   Revision,
   RevisionDetail,
+  SearchScope,
   Thought,
   ThemeSource,
   Settings
@@ -29,7 +30,9 @@ const MENU_CHANNELS = [
   'menu:toggle-focus',
   'menu:toggle-inspector',
   'menu:save',
-  'menu:checkpoint'
+  'menu:checkpoint',
+  'menu:find',
+  'menu:quick-open'
 ] as const
 type MenuChannel = (typeof MENU_CHANNELS)[number]
 
@@ -38,6 +41,9 @@ const api = {
   entries: {
     list: (folderId: number | null, sort?: EntrySort): Promise<EntrySummary[]> =>
       ipcRenderer.invoke('entries:list', folderId, sort),
+    /** Entries in a scope whose title or visible body text contains the query, in any case. */
+    search: (query: string, scope: SearchScope, sort?: EntrySort): Promise<EntrySummary[]> =>
+      ipcRenderer.invoke('entries:search', query, scope, sort),
     listTrashed: (): Promise<EntrySummary[]> => ipcRenderer.invoke('entries:listTrashed'),
     /** The Journal folder's entries and every Today entry, not trashed. */
     listJournal: (sort?: EntrySort): Promise<EntrySummary[]> =>

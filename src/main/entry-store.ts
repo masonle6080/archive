@@ -6,11 +6,13 @@ import type {
   EntrySort,
   EntrySummary,
   Folder,
+  SearchScope,
   Revision,
   RevisionDetail,
   Thought
 } from '../shared/types'
 import { previewLine } from '../shared/preview'
+import { foldCase, likeContains, searchableText } from '../shared/search-text'
 import { TRASH_KEEP_MS } from '../shared/trash'
 import { createHistory, sqlTime, type Clock } from './history'
 
@@ -54,6 +56,14 @@ export interface EntryStore {
    * date modified (the default) or created, newest first, or by title A to Z.
    */
   list(folderId: number | null, sort?: EntrySort): EntrySummary[]
+  /**
+   * The entries in a scope (as `list` and `listJournal` give them, in the
+   * same sort) whose title or visible body text contains the query, in any
+   * case. The body is matched as a reader sees it: media file names, link
+   * URLs, and HTML tags do not match; alt text and link text do. `%` and `_`
+   * are plain characters. A blank query returns the whole scope.
+   */
+  search(query: string, scope: SearchScope, sort?: EntrySort): EntrySummary[]
   /** Entries in Recently Deleted, most recently deleted first. */
   listTrashed(): EntrySummary[]
   /** An entry by id, trashed or not; null when there is none. */
@@ -191,22 +201,44 @@ export function createEntryStore(
     title: 'title COLLATE NOCASE ASC, id ASC'
   }
 
-  function list(folderId: number | null, sort: EntrySort = 'modified'): EntrySummary[] {
+  // The SQL condition and parameters for the entries in a scope, not trashed.
+  function scopeWhere(scope: SearchScope): { where: string; params: unknown[] } {
+    switch (scope.kind) {
+      case 'all':
+        return { where: 'deleted_at IS NULL', params: [] }
+      case 'folder':
+        return { where: 'deleted_at IS NULL AND folder_id = ?', params: [scope.id] }
+      case 'journal':
+        return {
+          where: 'deleted_at IS NULL AND (journal_date IS NOT NULL OR folder_id = ?)',
+          params: [journalFolderId()]
+        }
+    }
+  }
+
+  // Search folds case and drops media and URLs in JavaScript (SQLite's LIKE
+  // folds ASCII only), so SQL calls this for each row in the scope.
+  db.function('archive_search_text', { deterministic: true }, (title: unknown, body: unknown) =>
+    foldCase(`${String(title ?? '')}\n${searchableText(String(body ?? ''))}`)
+  )
+
+  function query(scope: SearchScope, sort: EntrySort, text: string): EntrySummary[] {
     const orderBy = ORDER_BY[sort] ?? ORDER_BY.modified
-    const rows =
-      folderId === null
-        ? db
-            .prepare(
-              `SELECT ${ENTRY_COLUMNS} FROM entry WHERE deleted_at IS NULL ORDER BY ${orderBy}`
-            )
-            .all()
-        : db
-            .prepare(
-              `SELECT ${ENTRY_COLUMNS} FROM entry
-               WHERE deleted_at IS NULL AND folder_id = ? ORDER BY ${orderBy}`
-            )
-            .all(folderId)
+    const { where, params } = scopeWhere(scope)
+    const needle = foldCase(text.trim())
+    const match = needle ? ` AND archive_search_text(title, body) LIKE ? ESCAPE '\\'` : ''
+    const rows = db
+      .prepare(`SELECT ${ENTRY_COLUMNS} FROM entry WHERE ${where}${match} ORDER BY ${orderBy}`)
+      .all(...params, ...(needle ? [likeContains(needle)] : []))
     return (rows as EntryRow[]).map(toSummary)
+  }
+
+  function list(folderId: number | null, sort: EntrySort = 'modified'): EntrySummary[] {
+    return query(folderId === null ? { kind: 'all' } : { kind: 'folder', id: folderId }, sort, '')
+  }
+
+  function search(text: string, scope: SearchScope, sort: EntrySort = 'modified'): EntrySummary[] {
+    return query(scope, sort, text)
   }
 
   function listTrashed(): EntrySummary[] {
@@ -515,19 +547,12 @@ export function createEntryStore(
   }
 
   function listJournal(sort: EntrySort = 'modified'): EntrySummary[] {
-    const orderBy = ORDER_BY[sort] ?? ORDER_BY.modified
-    const rows = db
-      .prepare(
-        `SELECT ${ENTRY_COLUMNS} FROM entry
-         WHERE deleted_at IS NULL AND (journal_date IS NOT NULL OR folder_id = ?)
-         ORDER BY ${orderBy}`
-      )
-      .all(journalFolderId())
-    return (rows as EntryRow[]).map(toSummary)
+    return query({ kind: 'journal' }, sort, '')
   }
 
   return {
     list,
+    search,
     listTrashed,
     get,
     create,

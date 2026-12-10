@@ -367,6 +367,23 @@
     border-radius: 6px;
   }
 
+  /* A search field (NSSearchField): a rounded fill with a magnifier, and a
+     clear button while it holds text. */
+  .search-field {
+    @apply flex h-7 items-center gap-1 rounded-md bg-fill-3 pl-1.5 pr-1 text-label-2;
+    -webkit-app-region: no-drag;
+  }
+  .search-field:focus-within {
+    outline: 3px solid rgb(var(--accent) / 0.5);
+    outline-offset: 0;
+  }
+  .search-field input {
+    @apply h-full min-w-0 flex-1 bg-transparent text-[13px] text-label outline-none placeholder:text-label-3;
+  }
+  .search-field input::-webkit-search-cancel-button {
+    display: none;
+  }
+
   /* A document-modal sheet: it slides down from under the toolbar, centered
      on the window, and blocks the window until it closes. */
   .sheet {

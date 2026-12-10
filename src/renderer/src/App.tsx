@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { EntrySort, Folder, PopupMenuItem, Thought } from '../../shared/types'
+import type { EntrySort, EntrySummary, Folder, PopupMenuItem, SearchScope, Thought } from '../../shared/types'
 import { daysUntilPurge, purgeLabel, TRASH_DAYS } from '../../shared/trash'
 import { Sidebar, type EntryDropTarget } from '@renderer/components/Sidebar'
-import { EntryList, entryItems, type ListItem } from '@renderer/components/EntryList'
+import { EntryList, ENTRY_LIST_ID, entryItems, type ListItem } from '@renderer/components/EntryList'
 import { EditorPane } from '@renderer/components/EditorPane'
 import { Inspector } from '@renderer/components/Inspector'
 import { CheckpointSheet } from '@renderer/components/CheckpointSheet'
+import { QuickOpen } from '@renderer/components/QuickOpen'
 import { flushAll } from '@renderer/lib/flush'
 import { SidebarLeftIcon } from '@renderer/components/icons'
 import { followAppearance } from '@renderer/lib/appearance'
-import { folderForNewEntry, launchPlan, type SidebarSelection } from '@renderer/lib/selection'
+import {
+  folderForNewEntry,
+  launchPlan,
+  sameSelection,
+  selectionForEntry,
+  type SidebarSelection
+} from '@renderer/lib/selection'
 import { parseDbDate } from '@renderer/lib/date'
 import { EMPTY_SELECTION, reconcile, selectOne, type ListSelection } from '@renderer/lib/multi-select'
 
@@ -33,6 +40,21 @@ function listTitle(selection: SidebarSelection, folders: Folder[]): string {
       return 'Recently Deleted'
     case 'folder':
       return folders.find((f) => f.id === selection.id)?.name ?? ''
+  }
+}
+
+// The search scope of a sidebar selection; null for a list that cannot be
+// searched (Thoughts, Recently Deleted).
+function searchScope(selection: SidebarSelection): SearchScope | null {
+  switch (selection.kind) {
+    case 'all':
+      return { kind: 'all' }
+    case 'folder':
+      return { kind: 'folder', id: selection.id }
+    case 'today':
+      return { kind: 'journal' }
+    default:
+      return null
   }
 }
 
@@ -87,6 +109,8 @@ function App(): JSX.Element {
   // last clicked); Move To and Delete act on all of them.
   const [listSel, setListSel] = useState<ListSelection>(EMPTY_SELECTION)
   const selectedId = listSel.primary
+  const listSelRef = useRef(listSel)
+  listSelRef.current = listSel
   const [refreshToken, setRefreshToken] = useState(0)
   const [sidebarHidden, setSidebarHidden] = useState(() => localStorage.getItem(SIDEBAR_KEY) === '1')
   const [focusMode, setFocusMode] = useState(false)
@@ -94,6 +118,16 @@ function App(): JSX.Element {
   const [inspectorOpen, setInspectorOpen] = useState<boolean | null>(null)
 
   const [checkpointOpen, setCheckpointOpen] = useState(false)
+  // Search (Cmd+F): the list filter's text, and a request to focus its field.
+  const [query, setQuery] = useState('')
+  const [searchFocusRequested, setSearchFocusRequested] = useState(false)
+  const searchFocused = useCallback(() => setSearchFocusRequested(false), [])
+  // What the last list load was for, so a reload after a save can tell it
+  // apart from a new search.
+  const lastLoadKey = useRef('')
+  // Quick Open (Cmd+K), and the element that had the focus before it opened.
+  const [quickOpenShown, setQuickOpenShown] = useState(false)
+  const focusBeforeQuickOpen = useRef<Element | null>(null)
   // A snapshot of the open entry shown read-only in the editor area.
   const [previewRevisionId, setPreviewRevisionId] = useState<number | null>(null)
 
@@ -203,21 +237,33 @@ function App(): JSX.Element {
             badge: purgeLabel(daysUntilPurge(parseDbDate(item.date), now))
           }))
         }
-        case 'today': {
-          const entries = await window.api.entries.listJournal(sort)
-          return entryItems(entries, sort === 'created' ? 'createdAt' : 'updatedAt')
-        }
+        case 'today':
         case 'all':
         case 'folder': {
-          const folderId = selection.kind === 'folder' ? selection.id : null
-          const entries = await window.api.entries.list(folderId, sort)
+          const scope = searchScope(selection) as SearchScope
+          const entries = query.trim()
+            ? await window.api.entries.search(query, scope, sort)
+            : selection.kind === 'today'
+              ? await window.api.entries.listJournal(sort)
+              : await window.api.entries.list(selection.kind === 'folder' ? selection.id : null, sort)
           return entryItems(entries, sort === 'created' ? 'createdAt' : 'updatedAt')
         }
       }
     }
+    const loadKey = JSON.stringify([selection, sort, query])
     load().then((next) => {
       if (!current) return
-      const before = itemsRef.current?.map((i) => i.id) ?? []
+      const beforeItems = itemsRef.current ?? []
+      const before = beforeItems.map((i) => i.id)
+      // While a filter is on, an edit can make the open entry stop matching.
+      // Keep it listed until the search changes, so it does not close under
+      // the writer's hands.
+      const primary = listSelRef.current.primary
+      if (query.trim() && loadKey === lastLoadKey.current && primary !== null && !next.some((i) => i.id === primary)) {
+        const index = before.indexOf(primary)
+        if (index !== -1) next.splice(Math.min(index, next.length), 0, beforeItems[index])
+      }
+      lastLoadKey.current = loadKey
       setItems(next)
       // Keep the selected rows that are still listed. When the open entry
       // left (deleted, moved, restored), open its neighbor; see reconcile.
@@ -226,7 +272,10 @@ function App(): JSX.Element {
     return () => {
       current = false
     }
-  }, [launched, selection, sort, refreshToken])
+  }, [launched, selection, sort, refreshToken, query])
+
+  // A new sidebar selection starts with no filter.
+  useEffect(() => setQuery(''), [selection])
 
   function selectSidebar(next: SidebarSelection): void {
     if (next.kind === 'today') {
@@ -252,6 +301,8 @@ function App(): JSX.Element {
   const newEntry = useCallback(async () => {
     const folderId = folderForNewEntry(selection)
     const entry = await window.api.entries.create({ title: '', body: '', brainstorm: null, folderId })
+    // A new, empty entry matches no search: show the whole list.
+    setQuery('')
     // Thoughts and Recently Deleted do not list entries, and Today lists the
     // journal only, so show the new one in All Entries.
     if (selection.kind === 'thoughts' || selection.kind === 'trash' || selection.kind === 'today') {
@@ -396,6 +447,60 @@ function App(): JSX.Element {
     refresh()
   }
   const canSort = selection.kind === 'all' || selection.kind === 'folder' || selection.kind === 'today'
+  const scope = searchScope(selection)
+
+  // Edit → Find (Cmd+F), also with the editor focused, and the editor's
+  // Search button: focus the list's search field. Thoughts and Recently
+  // Deleted cannot be searched, so Find moves to All Entries; Focus mode
+  // ends, so the list shows.
+  const focusSearch = useCallback(() => {
+    setQuickOpenShown(false)
+    setFocusMode(false)
+    if (!searchScope(selectionRef.current)) {
+      setItems(null)
+      setSelection({ kind: 'all' })
+    }
+    setSearchFocusRequested(true)
+  }, [])
+  useEffect(() => window.api.onMenu('menu:find', focusSearch), [focusSearch])
+
+  // View → Quick Open… (Cmd+K): a second Cmd+K closes it.
+  const toggleQuickOpen = useCallback(() => {
+    setQuickOpenShown((shown) => {
+      if (!shown) focusBeforeQuickOpen.current = document.activeElement
+      return !shown
+    })
+  }, [])
+  useEffect(() => window.api.onMenu('menu:quick-open', toggleQuickOpen), [toggleQuickOpen])
+
+  // Esc: the focus goes back to where it was when the palette opened.
+  function closeQuickOpen(): void {
+    setQuickOpenShown(false)
+    const previous = focusBeforeQuickOpen.current
+    focusBeforeQuickOpen.current = null
+    if (previous instanceof HTMLElement && previous.isConnected) previous.focus()
+  }
+
+  // Return in Quick Open: show the entry in a list that holds it (the current
+  // one when it does, else its folder or All Entries), selected and open.
+  function openFromQuickOpen(entry: EntrySummary): void {
+    const journalFolder = folders.find((f) => f.name.toLowerCase() === 'journal')?.id ?? null
+    const target = selectionForEntry(selection, entry, journalFolder)
+    setQuery('')
+    if (!sameSelection(target, selection)) {
+      setItems(null)
+      setSelection(target)
+    }
+    setListSel(selectOne(entry.id))
+    refresh()
+    // The focus goes to the list, on the opened entry: the editor that had
+    // it may be gone. In Focus mode there is no list, so it goes back.
+    setQuickOpenShown(false)
+    const list = document.getElementById(ENTRY_LIST_ID)
+    if (list) list.focus()
+    else closeQuickOpen()
+    focusBeforeQuickOpen.current = null
+  }
 
   return (
     <div className="flex h-full w-full overflow-hidden">
@@ -442,6 +547,11 @@ function App(): JSX.Element {
                 : 'No Entries'
           }
           insetForTrafficLights={sidebarHidden}
+          search={
+            scope
+              ? { query, onChange: setQuery, focusRequested: searchFocusRequested, onFocused: searchFocused }
+              : undefined
+          }
           leadingTools={
             sidebarHidden && (
               <button
@@ -465,6 +575,7 @@ function App(): JSX.Element {
         inspectorOpen={!!inspectorOpen && !focusMode}
         onToggleInspector={focusMode ? undefined : toggleInspector}
         onCreateCheckpoint={openCheckpointSheet}
+        onSearch={focusSearch}
         previewRevisionId={previewRevisionId}
         onEndPreview={() => setPreviewRevisionId(null)}
       />
@@ -477,6 +588,9 @@ function App(): JSX.Element {
           previewRevisionId={previewRevisionId}
           onPreview={setPreviewRevisionId}
         />
+      )}
+      {quickOpenShown && (
+        <QuickOpen folders={folders} onOpen={openFromQuickOpen} onClose={closeQuickOpen} />
       )}
       {checkpointOpen && (
         <CheckpointSheet onCreate={createCheckpoint} onCancel={() => setCheckpointOpen(false)} />

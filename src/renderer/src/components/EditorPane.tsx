@@ -24,6 +24,7 @@ export function EditorPane({
   inspectorOpen,
   onToggleInspector,
   onCreateCheckpoint,
+  onSearch,
   previewRevisionId,
   onEndPreview
 }: {
@@ -38,6 +39,8 @@ export function EditorPane({
   onToggleInspector?: () => void
   /** Opens the Create Checkpoint sheet. */
   onCreateCheckpoint: () => void
+  /** Focuses the entry list's search field (as Edit → Find does). */
+  onSearch: () => void
   /** A snapshot of this entry to show read-only instead of the editor. */
   previewRevisionId: number | null
   /** Leaves the preview (Done, or after a restore). */
@@ -144,7 +147,6 @@ export function EditorPane({
         >
           <BookmarkIcon size={17} />
         </button>
-        {/* Placeholder: Search (#16). */}
         <button
           type="button"
           disabled={!onToggleInspector}
@@ -156,7 +158,7 @@ export function EditorPane({
         >
           <SidebarRightIcon size={18} />
         </button>
-        <button type="button" disabled className="tool-button" aria-label="Search" title="Search">
+        <button type="button" onClick={onSearch} className="tool-button" aria-label="Search Entries" title="Search Entries (⌘F)">
           <SearchIcon size={17} />
         </button>
       </div>

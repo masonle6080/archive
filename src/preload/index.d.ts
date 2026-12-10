@@ -13,6 +13,7 @@ import type {
   PopupMenuItem,
   Revision,
   RevisionDetail,
+  SearchScope,
   Thought,
   ThemeSource,
   Settings
@@ -25,12 +26,16 @@ type MenuChannel =
   | 'menu:toggle-inspector'
   | 'menu:save'
   | 'menu:checkpoint'
+  | 'menu:find'
+  | 'menu:quick-open'
 
 interface Api {
   getVersion: () => Promise<string>
   entries: {
     /** Entries not in the trash, sorted; all of them when `folderId` is null. */
     list: (folderId: number | null, sort?: EntrySort) => Promise<EntrySummary[]>
+    /** Entries in a scope whose title or visible body text contains the query, in any case. */
+    search: (query: string, scope: SearchScope, sort?: EntrySort) => Promise<EntrySummary[]>
     /** Entries in Recently Deleted, most recently deleted first. */
     listTrashed: () => Promise<EntrySummary[]>
     /** The Journal folder's entries and every Today entry, not trashed. */

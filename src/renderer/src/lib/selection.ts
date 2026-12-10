@@ -46,3 +46,26 @@ export function launchPlan(
 export function folderForNewEntry(selection: SidebarSelection): number | null {
   return selection.kind === 'folder' ? selection.id : null
 }
+
+/**
+ * The sidebar selection that lists an entry opened from Quick Open. The
+ * current selection stays when it lists the entry (All Entries, its folder,
+ * or Today for a journal entry). Otherwise: the entry's folder, or All
+ * Entries for an entry with no folder. `journalFolderId` is the Journal
+ * folder's id, or null when there is none.
+ */
+export function selectionForEntry(
+  current: SidebarSelection,
+  entry: { folderId: number | null; journalDate: string | null },
+  journalFolderId: number | null
+): SidebarSelection {
+  if (current.kind === 'all') return current
+  if (current.kind === 'folder' && current.id === entry.folderId) return current
+  if (
+    current.kind === 'today' &&
+    (entry.journalDate !== null || (journalFolderId !== null && entry.folderId === journalFolderId))
+  ) {
+    return current
+  }
+  return entry.folderId === null ? { kind: 'all' } : { kind: 'folder', id: entry.folderId }
+}
