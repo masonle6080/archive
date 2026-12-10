@@ -146,8 +146,8 @@ export function menuTemplate(state: MenuState, run: (id: string) => void): Item[
       command('toggle-inspector', state.inspectorOpen ? 'Hide Inspector' : 'Show Inspector', 'Alt+CmdOrCtrl+I'),
       separator,
       command('toggle-focus', state.focusMode ? 'Exit Focus' : 'Enter Focus', 'Ctrl+Cmd+F'),
-      // Ctrl+Cmd+F is Focus, so full screen has no shortcut here; the green
-      // window button and Fn+F still work.
+      // Focus (Ctrl+Cmd+F) enters full screen with only the editor, so full
+      // screen has no shortcut of its own; the green button and Fn+F work.
       command('full-screen', 'Toggle Full Screen'),
       separator,
       command('quick-open', 'Quick Open…', 'CmdOrCtrl+K'),

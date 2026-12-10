@@ -10,7 +10,7 @@ import { FORMAT_COMMANDS } from '@renderer/editor/format'
 import { RevisionPreview } from '@renderer/components/RevisionPreview'
 import {
   BookmarkIcon,
-  SearchIcon,
+  SearchIcon, EnterFocusIcon, ExitFocusIcon,
   SidebarRightIcon,
   TextFormatIcon
 } from '@renderer/components/icons'
@@ -24,6 +24,8 @@ export function EditorPane({
   insetForTrafficLights,
   inspectorOpen,
   onToggleInspector,
+  focusMode,
+  onToggleFocus,
   onCreateCheckpoint,
   onSearch,
   previewRevisionId,
@@ -38,6 +40,9 @@ export function EditorPane({
   inspectorOpen: boolean
   /** Shows or hides the inspector; absent when it cannot show (Focus mode). */
   onToggleInspector?: () => void
+  /** Focus mode: full screen with only the editor. */
+  focusMode: boolean
+  onToggleFocus: () => void
   /** Opens the Create Checkpoint sheet. */
   onCreateCheckpoint: () => void
   /** Focuses the entry list's search field (as Edit → Find does). */
@@ -189,6 +194,16 @@ export function EditorPane({
           className={['tool-button', inspectorOpen ? 'bg-fill-2 text-label' : ''].join(' ')}
         >
           <SidebarRightIcon size={18} />
+        </button>
+        <button
+          type="button"
+          onClick={onToggleFocus}
+          aria-label={focusMode ? 'Exit Focus' : 'Enter Focus'}
+          aria-pressed={focusMode}
+          title={`${focusMode ? 'Exit' : 'Enter'} Focus (⌃⌘F)`}
+          className={['tool-button', focusMode ? 'bg-fill-2 text-label' : ''].join(' ')}
+        >
+          {focusMode ? <ExitFocusIcon size={17} /> : <EnterFocusIcon size={17} />}
         </button>
         <button type="button" onClick={onSearch} className="tool-button" aria-label="Search Entries" title="Search Entries (⌘F)">
           <SearchIcon size={17} />

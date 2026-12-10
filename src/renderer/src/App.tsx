@@ -220,6 +220,20 @@ function App(): JSX.Element {
   // View → Enter Focus / Exit Focus (Ctrl+Cmd+F). The main process keeps the
   // menu label in step.
   useEffect(() => window.api.onMenu('menu:toggle-focus', () => setFocusMode((on) => !on)), [])
+  // Full screen ended another way (green button, Fn+F): Focus ends with it.
+  useEffect(() => window.api.onMenu('menu:exit-focus', () => setFocusMode(false)), [])
+  // Esc leaves Focus mode, unless something inside handled it or a sheet or
+  // popover is open.
+  useEffect(() => {
+    if (!focusMode) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return
+      setFocusMode(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [focusMode])
   useEffect(() => {
     void window.api.view.setFocusMode(focusMode)
   }, [focusMode])
@@ -715,6 +729,8 @@ function App(): JSX.Element {
           insetForTrafficLights={focusMode}
           inspectorOpen={!!inspectorOpen && !focusMode}
           onToggleInspector={focusMode ? undefined : toggleInspector}
+          focusMode={focusMode}
+          onToggleFocus={() => setFocusMode((on) => !on)}
           onCreateCheckpoint={openCheckpointSheet}
           onSearch={focusSearch}
           previewRevisionId={previewRevisionId}

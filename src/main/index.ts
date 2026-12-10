@@ -113,6 +113,12 @@ function createWindow(mediaBaseUrl: string, onFlushed: () => void): BrowserWindo
     win.show()
   })
 
+  win.on('leave-full-screen', () => {
+    if (!focusFullScreen) return
+    focusFullScreen = false
+    win.webContents.send('menu:exit-focus')
+  })
+
   // Closing the window (Cmd+W) leaves the open entry: save first, then end
   // the editing sessions. A quit has already saved, so it closes at once.
   let readyToClose = false
@@ -193,6 +199,24 @@ const menuState = {
   inspectorOpen: false,
   focusMode: false,
   editorFocused: false
+}
+
+// Focus mode fills the screen: entering it enters full screen, and leaving
+// it leaves the full screen it entered. A window already in full screen
+// stays there. Leaving full screen another way (the green button, Fn+F)
+// ends Focus mode too, through 'leave-full-screen' in createWindow.
+let focusFullScreen = false
+
+function setFocusFullScreen(on: boolean): void {
+  const win = mainWindow
+  if (!win || win.isDestroyed()) return
+  if (on && !win.isFullScreen()) {
+    focusFullScreen = true
+    win.setFullScreen(true)
+  } else if (!on && focusFullScreen) {
+    focusFullScreen = false
+    if (win.isFullScreen()) win.setFullScreen(false)
+  }
 }
 
 function setMenuState(patch: Partial<typeof menuState>): void {
@@ -497,7 +521,10 @@ app.whenReady().then(async () => {
       rmSync(temp, { force: true })
     }
   })
-  ipcMain.handle('view:setFocusMode', (_event, on: boolean) => setMenuState({ focusMode: on }))
+  ipcMain.handle('view:setFocusMode', (_event, on: boolean) => {
+    setMenuState({ focusMode: on })
+    setFocusFullScreen(on)
+  })
   ipcMain.handle('view:setSidebarHidden', (_event, hidden: boolean) => setMenuState({ sidebarHidden: hidden }))
   ipcMain.handle('view:setEditorFocused', (_event, focused: boolean) => setMenuState({ editorFocused: focused }))
   ipcMain.handle('help:shortcuts', () =>

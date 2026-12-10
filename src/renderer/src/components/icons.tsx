@@ -172,3 +172,17 @@ export const GearIcon = (p: IconProps): JSX.Element => (
     <circle cx="8" cy="8" r="2.2" />
   </Icon>
 )
+
+/** arrow.up.left.and.arrow.down.right */
+export const EnterFocusIcon = (p: IconProps): JSX.Element => (
+  <Icon {...p}>
+    <path d="M2.5 6.5v-4h4M2.5 2.5l4.5 4.5M13.5 9.5v4h-4M13.5 13.5 9 9" />
+  </Icon>
+)
+
+/** arrow.down.right.and.arrow.up.left */
+export const ExitFocusIcon = (p: IconProps): JSX.Element => (
+  <Icon {...p}>
+    <path d="M7 3v4H3M7 7 2.5 2.5M9 13V9h4M9 9l4.5 4.5" />
+  </Icon>
+)

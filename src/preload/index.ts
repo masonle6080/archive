@@ -30,6 +30,7 @@ const MENU_CHANNELS = [
   'menu:new-entry',
   'menu:today',
   'menu:toggle-focus',
+  'menu:exit-focus',
   'menu:toggle-inspector',
   'menu:save',
   'menu:checkpoint',
