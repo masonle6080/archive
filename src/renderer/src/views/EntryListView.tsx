@@ -1,94 +1,30 @@
 import { useEffect, useState } from 'react'
-import type { Category, PostSummary } from '../../../shared/types'
+import type { EntrySummary, Folder } from '../../../shared/types'
 import { EntryCard } from '@renderer/components/EntryCard'
 import { FadeIn } from '@renderer/components/FadeIn'
 import { Divider } from '@renderer/components/Divider'
 
-function CategoryDescription({
-  category,
-  onChanged
-}: {
-  category: Category
-  onChanged: () => void
-}): JSX.Element {
-  const [editing, setEditing] = useState(false)
-  const [value, setValue] = useState(category.description ?? '')
-
-  useEffect(() => setValue(category.description ?? ''), [category.description])
-
-  async function commit(): Promise<void> {
-    setEditing(false)
-    if (value.trim() === (category.description ?? '')) return
-    await window.api.categories.updateDescription(category.id, value.trim())
-    onChanged()
-  }
-
-  if (editing) {
-    return (
-      <textarea
-        autoFocus
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            setValue(category.description ?? '')
-            setEditing(false)
-          } else if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault()
-            e.currentTarget.blur()
-          }
-        }}
-        placeholder="What goes here…"
-        rows={2}
-        className="w-full text-sm text-ink-600 bg-transparent outline-none border-b border-line-200 placeholder:text-ink-300 mb-8 resize-none"
-      />
-    )
-  }
-
-  return category.description ? (
-    <p
-      onClick={() => setEditing(true)}
-      className="text-sm text-ink-500 mb-8 cursor-text hover:text-ink-700 transition-colors"
-    >
-      {category.description}
-    </p>
-  ) : (
-    <button
-      onClick={() => setEditing(true)}
-      className="text-sm text-ink-400 hover:text-accent-600 mb-8 transition-colors"
-    >
-      + Add description
-    </button>
-  )
-}
-
 export function EntryListView({
-  category,
+  folder,
   refreshToken,
   onOpenEntry,
-  onNewEntry,
-  onCategoriesChanged
+  onNewEntry
 }: {
-  category: Category | null
+  folder: Folder | null
   refreshToken: number
-  onOpenEntry: (slug: string) => void
+  onOpenEntry: (id: number) => void
   onNewEntry: () => void
-  onCategoriesChanged: () => void
 }): JSX.Element {
-  const [entries, setEntries] = useState<PostSummary[] | null>(null)
+  const [entries, setEntries] = useState<EntrySummary[] | null>(null)
 
   useEffect(() => {
     setEntries(null)
-    window.api.posts.list(category?.id ?? null).then(setEntries)
-  }, [category?.id, refreshToken])
+    window.api.entries.list(folder?.id ?? null).then(setEntries)
+  }, [folder?.id, refreshToken])
 
   return (
     <div>
-      <h2 className="font-serif font-medium text-2xl text-ink-800 mb-2">{category?.name ?? 'All'}</h2>
-
-      {category && <CategoryDescription category={category} onChanged={onCategoriesChanged} />}
-      {!category && <div className="mb-8" />}
+      <h2 className="font-serif font-medium text-2xl text-ink-800 mb-10">{folder?.name ?? 'All'}</h2>
 
       {entries === null && <p className="text-sm text-ink-400">Loading…</p>}
 

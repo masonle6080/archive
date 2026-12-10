@@ -1,1 +1,1 @@
-export type Route = { kind: 'home' } | { kind: 'settings' } | { kind: 'category'; id: number | null }
+export type Route = { kind: 'settings' } | { kind: 'folder'; id: number | null }

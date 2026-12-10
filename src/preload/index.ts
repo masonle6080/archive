@@ -1,13 +1,14 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import type {
-  PostSummary,
-  PostDetail,
-  PostInput,
+  Entry,
+  EntryInput,
+  EntrySummary,
+  Folder,
   ImportedMedia,
-  Category,
   Revision,
   RevisionDetail,
+  Thought,
   ThemeSource,
   ThemeState,
   Settings
@@ -22,38 +23,36 @@ type MenuChannel = (typeof MENU_CHANNELS)[number]
 
 const api = {
   getVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion'),
-  posts: {
-    list: (categoryId: number | null): Promise<PostSummary[]> =>
-      ipcRenderer.invoke('posts:list', categoryId),
-    getBySlug: (slug: string): Promise<PostDetail | null> =>
-      ipcRenderer.invoke('posts:getBySlug', slug),
-    create: (input: PostInput): Promise<PostDetail> => ipcRenderer.invoke('posts:create', input),
-    update: (id: number, input: PostInput): Promise<PostDetail> =>
-      ipcRenderer.invoke('posts:update', id, input),
+  entries: {
+    list: (folderId: number | null): Promise<EntrySummary[]> =>
+      ipcRenderer.invoke('entries:list', folderId),
+    get: (id: number): Promise<Entry | null> => ipcRenderer.invoke('entries:get', id),
+    create: (input: EntryInput): Promise<Entry> => ipcRenderer.invoke('entries:create', input),
+    update: (id: number, input: EntryInput): Promise<Entry> =>
+      ipcRenderer.invoke('entries:update', id, input),
     updateBrainstorm: (id: number, text: string): Promise<void> =>
-      ipcRenderer.invoke('posts:updateBrainstorm', id, text),
-    delete: (id: number): Promise<void> => ipcRenderer.invoke('posts:delete', id),
-    listRevisions: (postId: number): Promise<Revision[]> =>
-      ipcRenderer.invoke('posts:listRevisions', postId),
-    getRevision: (postId: number, revisionId: number): Promise<RevisionDetail | null> =>
-      ipcRenderer.invoke('posts:getRevision', postId, revisionId),
-    revertToRevision: (postId: number, revisionId: number): Promise<PostDetail> =>
-      ipcRenderer.invoke('posts:revertToRevision', postId, revisionId)
+      ipcRenderer.invoke('entries:updateBrainstorm', id, text),
+    trash: (id: number): Promise<void> => ipcRenderer.invoke('entries:trash', id),
+    restore: (id: number): Promise<void> => ipcRenderer.invoke('entries:restore', id),
+    delete: (id: number): Promise<void> => ipcRenderer.invoke('entries:delete', id),
+    listRevisions: (entryId: number): Promise<Revision[]> =>
+      ipcRenderer.invoke('entries:listRevisions', entryId),
+    getRevision: (entryId: number, revisionId: number): Promise<RevisionDetail | null> =>
+      ipcRenderer.invoke('entries:getRevision', entryId, revisionId),
+    revertToRevision: (entryId: number, revisionId: number): Promise<Entry> =>
+      ipcRenderer.invoke('entries:revertToRevision', entryId, revisionId)
   },
-  categories: {
-    list: (): Promise<Category[]> => ipcRenderer.invoke('categories:list'),
-    create: (name: string): Promise<Category> => ipcRenderer.invoke('categories:create', name),
-    rename: (id: number, name: string): Promise<void> =>
-      ipcRenderer.invoke('categories:rename', id, name),
-    delete: (id: number): Promise<void> => ipcRenderer.invoke('categories:delete', id),
-    reorder: (orderedIds: number[]): Promise<void> =>
-      ipcRenderer.invoke('categories:reorder', orderedIds),
-    contextMenu: (): Promise<'rename' | 'delete' | null> =>
-      ipcRenderer.invoke('categories:contextMenu'),
-    updateDescription: (id: number, description: string): Promise<void> =>
-      ipcRenderer.invoke('categories:updateDescription', id, description),
-    setFavorite: (id: number, favorite: boolean): Promise<void> =>
-      ipcRenderer.invoke('categories:setFavorite', id, favorite)
+  folders: {
+    list: (): Promise<Folder[]> => ipcRenderer.invoke('folders:list'),
+    create: (name: string): Promise<Folder> => ipcRenderer.invoke('folders:create', name),
+    rename: (id: number, name: string): Promise<void> => ipcRenderer.invoke('folders:rename', id, name),
+    delete: (id: number): Promise<void> => ipcRenderer.invoke('folders:delete', id),
+    reorder: (orderedIds: number[]): Promise<void> => ipcRenderer.invoke('folders:reorder', orderedIds),
+    contextMenu: (): Promise<'rename' | 'delete' | null> => ipcRenderer.invoke('folders:contextMenu')
+  },
+  thoughts: {
+    list: (): Promise<Thought[]> => ipcRenderer.invoke('thoughts:list'),
+    create: (text: string): Promise<Thought> => ipcRenderer.invoke('thoughts:create', text)
   },
   media: {
     baseUrl: mediaBaseUrl,

@@ -1,18 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import type {
-  Category,
-  MediaItem,
-  PostDetail,
-  PostInput,
-  Revision,
-  RevisionDetail
-} from '../../../shared/types'
-import { slugify } from '@shared/slug'
-import { mediaUrl } from '@renderer/lib/media'
+import type { Entry, EntryInput, Folder, Revision, RevisionDetail } from '../../../shared/types'
+import { mediaMarkdown } from '@renderer/lib/media'
 import { formatDate, formatDateTime } from '@renderer/lib/date'
 import { renderMarkdown } from '@renderer/lib/markdown'
-import { TagList } from '@renderer/components/TagList'
-import { CategoryPicker } from '@renderer/components/CategoryPicker'
 import { DropZone } from '@renderer/components/DropZone'
 import { Divider } from '@renderer/components/Divider'
 import { FadeIn } from '@renderer/components/FadeIn'
@@ -21,66 +11,41 @@ type Mode = 'view' | 'edit'
 type SidePanel = 'none' | 'brainstorm' | 'history'
 
 interface Draft {
-  slug: string
-  slugTouched: boolean
   title: string
-  excerpt: string
   body: string
-  coverImagePath: string | null
-  coverImageCaption: string
   brainstorm: string
-  categories: string[]
-  media: MediaItem[]
+  folderId: number | null
 }
 
-let nextTempId = -1
-
-function blankDraft(preselectCategory: string | null): Draft {
-  return {
-    slug: '',
-    slugTouched: false,
-    title: '',
-    excerpt: '',
-    body: '',
-    coverImagePath: null,
-    coverImageCaption: '',
-    brainstorm: '',
-    categories: preselectCategory ? [preselectCategory] : [],
-    media: []
-  }
+function blankDraft(folderId: number | null): Draft {
+  return { title: '', body: '', brainstorm: '', folderId }
 }
 
-function draftFromDetail(detail: PostDetail): Draft {
+function draftFromDetail(detail: Entry): Draft {
   return {
-    slug: detail.slug,
-    slugTouched: true,
     title: detail.title,
-    excerpt: detail.excerpt ?? '',
     body: detail.body,
-    coverImagePath: detail.coverImagePath,
-    coverImageCaption: detail.coverImageCaption ?? '',
     brainstorm: detail.brainstorm ?? '',
-    categories: detail.categories,
-    media: detail.media
+    folderId: detail.folderId
   }
 }
 
 export function EntryPage({
   entry,
-  categories,
-  currentCategoryId,
+  folders,
+  currentFolderId,
   onDone,
   onSaved,
   onFullWidthChange
 }: {
-  entry: { slug: string } | 'new'
-  categories: Category[]
-  currentCategoryId: number | null
+  entry: { id: number } | 'new'
+  folders: Folder[]
+  currentFolderId: number | null
   onDone: () => void
   onSaved: () => void
   onFullWidthChange: (full: boolean) => void
 }): JSX.Element {
-  const [savedDetail, setSavedDetail] = useState<PostDetail | null>(null)
+  const [savedDetail, setSavedDetail] = useState<Entry | null>(null)
   const [mode, setMode] = useState<Mode>('view')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [sidePanel, setSidePanel] = useState<SidePanel>('none')
@@ -102,9 +67,8 @@ export function EntryPage({
 
   useEffect(() => {
     if (entry === 'new') {
-      const preselect = categories.find((c) => c.id === currentCategoryId)?.name ?? null
       setSavedDetail(null)
-      setDraft(blankDraft(preselect))
+      setDraft(blankDraft(currentFolderId))
       setMode('edit')
       setSidePanel('none')
       return
@@ -114,7 +78,7 @@ export function EntryPage({
     setSidePanel('none')
     setPreviewRevisionId(null)
     setRevisionDetails({})
-    window.api.posts.getBySlug(entry.slug).then((d) => setSavedDetail(d))
+    window.api.entries.get(entry.id).then((d) => setSavedDetail(d))
   }, [entry])
 
   useEffect(() => {
@@ -145,7 +109,7 @@ export function EntryPage({
 
   async function persistBrainstormIfNeeded(): Promise<void> {
     if (savedDetail && draft) {
-      await window.api.posts.updateBrainstorm(savedDetail.id, draft.brainstorm)
+      await window.api.entries.updateBrainstorm(savedDetail.id, draft.brainstorm)
     }
   }
 
@@ -158,7 +122,7 @@ export function EntryPage({
     }
     if (sidePanel === 'brainstorm') await persistBrainstormIfNeeded()
     if (panel === 'history' && savedDetail) {
-      setRevisions(await window.api.posts.listRevisions(savedDetail.id))
+      setRevisions(await window.api.entries.listRevisions(savedDetail.id))
     }
     setSidePanel(panel)
   }
@@ -169,7 +133,7 @@ export function EntryPage({
       return
     }
     if (!revisionDetails[revisionId] && savedDetail) {
-      const detail = await window.api.posts.getRevision(savedDetail.id, revisionId)
+      const detail = await window.api.entries.getRevision(savedDetail.id, revisionId)
       if (detail) setRevisionDetails((prev) => ({ ...prev, [revisionId]: detail }))
     }
     setPreviewRevisionId(revisionId)
@@ -178,7 +142,7 @@ export function EntryPage({
   async function revert(revisionId: number): Promise<void> {
     if (!savedDetail) return
     if (!confirm('Revert to this version? Unsaved changes in the form will be replaced.')) return
-    const result = await window.api.posts.revertToRevision(savedDetail.id, revisionId)
+    const result = await window.api.entries.revertToRevision(savedDetail.id, revisionId)
     setSavedDetail(result)
     setDraft(draftFromDetail(result))
     setSidePanel('none')
@@ -199,35 +163,12 @@ export function EntryPage({
     return results
   }
 
-  async function handleCoverDrop(files: File[]): Promise<void> {
-    if (files.length === 0) return
-    const [imported] = await importFiles([files[0]])
-    if (imported && imported.type === 'image') {
-      setDraft((d) => d && { ...d, coverImagePath: imported.fileName })
-    } else if (imported) {
-      setError('Cover image must be an image file')
-    }
-  }
-
-  async function handleGalleryDrop(files: File[]): Promise<void> {
+  // Media live inline in the body: each import appends its Markdown.
+  async function handleMediaDrop(files: File[]): Promise<void> {
     if (files.length === 0) return
     const imported = await importFiles(files)
-    setDraft(
-      (d) =>
-        d && {
-          ...d,
-          media: [
-            ...d.media,
-            ...imported.map((m) => ({
-              id: nextTempId--,
-              type: m.type,
-              filePath: m.fileName,
-              altText: null,
-              order: 0
-            }))
-          ]
-        }
-    )
+    const blocks = imported.map((m) => mediaMarkdown(m.type, m.fileName))
+    setDraft((d) => d && { ...d, body: [d.body.trimEnd(), ...blocks].filter(Boolean).join('\n\n') })
   }
 
   async function save(): Promise<void> {
@@ -236,26 +177,20 @@ export function EntryPage({
       setError('Give it a title first.')
       return
     }
-    const slug = draft.slug.trim() || slugify(draft.title)
     setSaving(true)
     setError(null)
 
-    const input: PostInput = {
-      slug,
+    const input: EntryInput = {
       title: draft.title.trim(),
-      excerpt: draft.excerpt.trim() || null,
       body: draft.body,
-      coverImagePath: draft.coverImagePath,
-      coverImageCaption: draft.coverImageCaption.trim() || null,
       brainstorm: draft.brainstorm || null,
-      categories: draft.categories,
-      media: draft.media.map((m) => ({ type: m.type, filePath: m.filePath, altText: m.altText }))
+      folderId: draft.folderId
     }
 
     try {
       const result = savedDetail
-        ? await window.api.posts.update(savedDetail.id, input)
-        : await window.api.posts.create(input)
+        ? await window.api.entries.update(savedDetail.id, input)
+        : await window.api.entries.create(input)
       setSavedDetail(result)
       setSidePanel('none')
       setPreviewRevisionId(null)
@@ -270,8 +205,8 @@ export function EntryPage({
 
   async function handleDelete(): Promise<void> {
     if (!savedDetail) return
-    if (!confirm(`Delete "${savedDetail.title}"? This can't be undone.`)) return
-    await window.api.posts.delete(savedDetail.id)
+    if (!confirm(`Move "${savedDetail.title}" to Recently Deleted?`)) return
+    await window.api.entries.trash(savedDetail.id)
     onDone()
   }
 
@@ -308,52 +243,11 @@ export function EntryPage({
             Edit
           </button>
         </div>
-        <div className="mb-6">
-          <TagList tags={savedDetail.categories} />
-        </div>
-
-        {savedDetail.coverImagePath && (
-          <figure className="mb-2">
-            <img
-              src={mediaUrl(savedDetail.coverImagePath)}
-              alt=""
-              className="w-full h-72 object-cover rounded-lg"
-            />
-            {savedDetail.coverImageCaption && (
-              <figcaption className="text-xs text-ink-400 mt-2">
-                {savedDetail.coverImageCaption}
-              </figcaption>
-            )}
-          </figure>
-        )}
-
         <article
           className="prose-journal mt-8"
           dangerouslySetInnerHTML={{ __html: renderMarkdown(savedDetail.body) }}
         />
 
-        {savedDetail.media.length > 0 && (
-          <div className="flex flex-col gap-6 mb-8">
-            {savedDetail.media.map((m) =>
-              m.type === 'image' ? (
-                <img
-                  key={m.id}
-                  src={mediaUrl(m.filePath)}
-                  alt={m.altText ?? ''}
-                  className="w-full rounded-lg"
-                />
-              ) : (
-                <video
-                  key={m.id}
-                  src={mediaUrl(m.filePath)}
-                  controls
-                  preload="none"
-                  className="w-full rounded-lg"
-                />
-              )
-            )}
-          </div>
-        )}
       </FadeIn>
     )
   }
@@ -396,8 +290,7 @@ export function EntryPage({
                 (d) =>
                   d && {
                     ...d,
-                    title: e.target.value,
-                    slug: d.slugTouched ? d.slug : slugify(e.target.value)
+                    title: e.target.value
                   }
               )
             }
@@ -451,28 +344,6 @@ export function EntryPage({
             ) : (
               <div className="opacity-80">
                 <h2 className="font-serif font-medium text-2xl text-ink-800 mb-2">{previewDetail.title}</h2>
-                {previewDetail.categories.length > 0 && (
-                  <div className="mb-4">
-                    <TagList tags={previewDetail.categories} />
-                  </div>
-                )}
-                {previewDetail.coverImagePath && (
-                  <figure className="mb-4">
-                    <img
-                      src={mediaUrl(previewDetail.coverImagePath)}
-                      alt=""
-                      className="w-full h-64 object-cover rounded-lg"
-                    />
-                    {previewDetail.coverImageCaption && (
-                      <figcaption className="text-xs text-ink-400 mt-2">
-                        {previewDetail.coverImageCaption}
-                      </figcaption>
-                    )}
-                  </figure>
-                )}
-                {previewDetail.excerpt && (
-                  <p className="text-sm text-ink-500 mb-4">{previewDetail.excerpt}</p>
-                )}
                 <article
                   className="prose-journal"
                   dangerouslySetInnerHTML={{ __html: renderMarkdown(previewDetail.body) }}
@@ -482,129 +353,29 @@ export function EntryPage({
           </div>
         ) : (
           <>
-            <div className="flex items-center gap-2 text-sm text-ink-400 mb-6">
-              <span>slug:</span>
-              <input
-                value={draft.slug}
+            <label className="flex items-center gap-2 text-sm text-ink-400 mb-6">
+              <span>Folder:</span>
+              <select
+                value={draft.folderId ?? ''}
                 onChange={(e) =>
-                  setDraft((d) => d && { ...d, slug: slugify(e.target.value), slugTouched: true })
+                  setDraft((d) => d && { ...d, folderId: e.target.value ? Number(e.target.value) : null })
                 }
-                className="flex-1 bg-transparent outline-none border-b border-transparent focus:border-line-300 text-ink-600"
-              />
-            </div>
+                className="bg-transparent outline-none text-ink-600"
+              >
+                <option value="">No folder</option>
+                {folders.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+            </label>
 
-            <textarea
-              value={draft.excerpt}
-              onChange={(e) => setDraft((d) => d && { ...d, excerpt: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  e.currentTarget.blur()
-                }
-              }}
-              placeholder="One or two sentences for the list…"
-              rows={2}
-              className="w-full text-sm text-ink-600 bg-transparent outline-none placeholder:text-ink-300 mb-6 resize-none"
-            />
-
-            <CategoryPicker
-              categories={categories}
-              selected={draft.categories}
-              onChange={(names) => setDraft((d) => d && { ...d, categories: names })}
-            />
-
-            <Divider className="my-6" />
-
-            <p className="text-xs font-medium text-ink-400 mb-2">Cover image</p>
-            {draft.coverImagePath ? (
-              <div className="mb-6">
-                <div className="relative group">
-                  <img
-                    src={mediaUrl(draft.coverImagePath)}
-                    alt=""
-                    className="w-full h-48 object-cover rounded-lg"
-                  />
-                  <button
-                    onClick={() =>
-                      setDraft((d) => d && { ...d, coverImagePath: null, coverImageCaption: '' })
-                    }
-                    className="absolute top-2 right-2 text-xs px-2 py-1 rounded-lg bg-paper/90 text-ink-600 hover:text-accent-600 opacity-0 group-hover:opacity-100 transition-opacity"
-                  >
-                    Remove
-                  </button>
-                </div>
-                <input
-                  value={draft.coverImageCaption}
-                  onChange={(e) =>
-                    setDraft((d) => d && { ...d, coverImageCaption: e.target.value })
-                  }
-                  placeholder="Caption for the cover photo…"
-                  className="w-full text-sm text-ink-600 bg-transparent outline-none border-b border-transparent focus:border-line-300 placeholder:text-ink-300 mt-2 py-1"
-                />
-              </div>
-            ) : (
-              <DropZone onFiles={handleCoverDrop} accept="image/*" className="mb-6">
-                <div className="w-full h-32 border border-dashed border-line-300 rounded-lg flex items-center justify-center text-sm text-ink-400">
-                  Drag an image here, or click to browse
-                </div>
-              </DropZone>
-            )}
-
-            <Divider className="mb-6" />
-
-            <p className="text-xs font-medium text-ink-400 mb-2">Media</p>
-            <DropZone onFiles={handleGalleryDrop} multiple className="mb-3">
-              <div className="w-full h-20 border border-dashed border-line-300 rounded-lg flex items-center justify-center text-sm text-ink-400">
-                Drag images or video here, or click to browse
+            <DropZone onFiles={handleMediaDrop} multiple className="mb-6">
+              <div className="w-full h-16 border border-dashed border-line-300 rounded-lg flex items-center justify-center text-sm text-ink-400">
+                Drag images or video here to add them to the body
               </div>
             </DropZone>
-
-            {draft.media.length > 0 && (
-              <div className="flex flex-col gap-4 mb-8">
-                {draft.media.map((m) => (
-                  <div key={m.id} className="flex gap-3 items-start">
-                    {m.type === 'image' ? (
-                      <img
-                        src={mediaUrl(m.filePath)}
-                        alt=""
-                        className="w-20 h-20 object-cover rounded-lg shrink-0"
-                      />
-                    ) : (
-                      <video
-                        src={mediaUrl(m.filePath)}
-                        className="w-20 h-20 object-cover rounded-lg shrink-0"
-                      />
-                    )}
-                    <input
-                      value={m.altText ?? ''}
-                      onChange={(e) =>
-                        setDraft(
-                          (d) =>
-                            d && {
-                              ...d,
-                              media: d.media.map((item) =>
-                                item.id === m.id ? { ...item, altText: e.target.value } : item
-                              )
-                            }
-                        )
-                      }
-                      placeholder="alt text"
-                      className="flex-1 text-sm bg-transparent outline-none border-b border-line-200 placeholder:text-ink-300 py-1"
-                    />
-                    <button
-                      onClick={() =>
-                        setDraft(
-                          (d) => d && { ...d, media: d.media.filter((item) => item.id !== m.id) }
-                        )
-                      }
-                      className="text-xs text-ink-400 hover:text-accent-600 shrink-0 mt-1"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
 
             <Divider className="mb-6" />
 

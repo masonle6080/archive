@@ -1,65 +1,44 @@
 import { describe, expect, it } from 'vitest'
 import { entryInput, useArchiveFixture } from './archive-fixture'
-import type { PostInput } from '../shared/types'
+import type { EntryInput } from '../shared/types'
 
 // Entry store behaviour, driven only through the archive seam.
 
 const fx = useArchiveFixture()
 
-/** An entry input with every content field and gallery media filled in. */
-function fullEntry(overrides: Partial<PostInput> = {}): PostInput {
-  return entryInput({
-    excerpt: 'Morning on the ridge',
-    coverImagePath: 'cover-a.jpg',
-    coverImageCaption: 'The ridge at dawn',
-    brainstorm: 'ideas',
-    categories: ['Travel', 'Notes'],
-    media: [
-      { type: 'image', filePath: 'one.jpg', altText: 'First photo' },
-      { type: 'video', filePath: 'two.mp4', altText: null }
-    ],
-    ...overrides
-  })
+/** An entry input with every content field and a folder filled in. */
+function fullEntry(overrides: Partial<EntryInput> = {}): EntryInput {
+  const folderId =
+    fx.archive.entries.listFolders().find((f) => f.name === 'Travel')?.id ??
+    fx.archive.entries.createFolder('Travel').id
+  return entryInput({ brainstorm: 'ideas', folderId, ...overrides })
 }
 
 describe('entry update atomicity', () => {
-  it('a failed update leaves no revision, no row change, and no category change', () => {
+  it('a failed update leaves no revision and no row change', () => {
     const entry = fx.archive.entries.create(fullEntry())
-    fx.archive.entries.create(fullEntry({ slug: 'second-light', title: 'Second light' }))
 
     expect(() =>
-      fx.archive.entries.update(
-        entry.id,
-        fullEntry({ slug: 'second-light', title: 'Changed title', categories: ['Other'] })
-      )
+      fx.archive.entries.update(entry.id, fullEntry({ title: 'Changed title', folderId: 9999 }))
     ).toThrow()
 
     expect(fx.archive.entries.listRevisions(entry.id)).toEqual([])
-    expect(fx.archive.entries.getBySlug('first-light')).toEqual(entry)
-    expect(fx.archive.entries.listCategories().map((c) => c.name).sort()).toEqual(['Notes', 'Travel'])
+    expect(fx.archive.entries.get(entry.id)).toEqual(entry)
   })
 })
 
 describe('entry content round-trip', () => {
-  it('create then get by slug returns every content field, the categories, and the gallery media', () => {
-    fx.archive.entries.create(fullEntry())
+  it('create then get returns every content field and the folder', () => {
+    const created = fx.archive.entries.create(fullEntry())
 
-    const entry = fx.archive.entries.getBySlug('first-light')
-
-    expect(entry).toMatchObject({
-      slug: 'first-light',
+    expect(fx.archive.entries.get(created.id)).toMatchObject({
       title: 'First light',
-      excerpt: 'Morning on the ridge',
       body: 'The sun came up over the ridge.',
-      coverImagePath: 'cover-a.jpg',
-      coverImageCaption: 'The ridge at dawn',
       brainstorm: 'ideas',
-      categories: ['Notes', 'Travel'],
-      media: [
-        { type: 'image', filePath: 'one.jpg', altText: 'First photo', order: 0 },
-        { type: 'video', filePath: 'two.mp4', altText: null, order: 1 }
-      ]
+      folderId: created.folderId,
+      deletedAt: null
     })
+    expect(created.folderId).not.toBeNull()
   })
 
   it('lists the entry summary without body or brainstorm', () => {
@@ -67,65 +46,64 @@ describe('entry content round-trip', () => {
 
     const [summary] = fx.archive.entries.list(null)
 
-    expect(summary).toMatchObject({
-      slug: 'first-light',
-      title: 'First light',
-      excerpt: 'Morning on the ridge',
-      coverImagePath: 'cover-a.jpg',
-      coverImageCaption: 'The ridge at dawn',
-      categories: ['Notes', 'Travel']
-    })
+    expect(summary).toMatchObject({ title: 'First light', deletedAt: null })
     expect(summary).not.toHaveProperty('body')
     expect(summary).not.toHaveProperty('brainstorm')
+  })
+
+  it('lists only the entries of a given folder', () => {
+    const inFolder = fx.archive.entries.create(fullEntry())
+    fx.archive.entries.create(entryInput({ title: 'Loose' }))
+
+    expect(fx.archive.entries.list(inFolder.folderId).map((e) => e.title)).toEqual(['First light'])
+    expect(fx.archive.entries.list(null)).toHaveLength(2)
+  })
+
+  it('returns null for a missing entry', () => {
+    expect(fx.archive.entries.get(9999)).toBeNull()
   })
 })
 
 describe('update on a missing entry', () => {
-  it('does not throw, writes nothing, and returns the entry at the input slug, as before', () => {
-    const result = fx.archive.entries.update(9999, fullEntry())
+  it('throws and writes nothing', () => {
+    expect(() => fx.archive.entries.update(9999, fullEntry())).toThrow('Entry not found')
 
-    expect(result).toBeNull()
     expect(fx.archive.entries.list(null)).toEqual([])
-    expect(fx.archive.entries.listCategories()).toEqual([])
   })
 })
 
 describe('revisions on update', () => {
-  it('an update with changed content adds exactly one revision holding the old content', () => {
+  it('an update with changed content adds exactly one auto revision holding the old content', () => {
     const entry = fx.archive.entries.create(fullEntry())
 
-    fx.archive.entries.update(entry.id, fullEntry({ title: 'Last light', categories: ['Travel'] }))
+    fx.archive.entries.update(entry.id, fullEntry({ title: 'Last light', body: 'Dusk.' }))
 
     const revisions = fx.archive.entries.listRevisions(entry.id)
     expect(revisions).toHaveLength(1)
+    expect(revisions[0]).toMatchObject({ kind: 'auto', name: null, title: 'First light' })
     expect(fx.archive.entries.getRevision(entry.id, revisions[0].id)).toMatchObject({
+      kind: 'auto',
+      name: null,
       title: 'First light',
-      excerpt: 'Morning on the ridge',
       body: 'The sun came up over the ridge.',
-      coverImagePath: 'cover-a.jpg',
-      coverImageCaption: 'The ridge at dawn',
-      brainstorm: 'ideas',
-      categories: ['Notes', 'Travel']
+      brainstorm: 'ideas'
     })
   })
 
-  it('a category change alone adds a revision', () => {
+  it('a folder change alone moves the entry and adds no revision', () => {
     const entry = fx.archive.entries.create(fullEntry())
+    const notes = fx.archive.entries.createFolder('Notes')
 
-    fx.archive.entries.update(entry.id, fullEntry({ categories: ['Travel'] }))
+    const moved = fx.archive.entries.update(entry.id, fullEntry({ folderId: notes.id }))
 
-    expect(fx.archive.entries.listRevisions(entry.id)).toHaveLength(1)
+    expect(moved.folderId).toBe(notes.id)
+    expect(fx.archive.entries.listRevisions(entry.id)).toEqual([])
   })
 
   it('an update with unchanged content adds no revision', () => {
-    const entry = fx.archive.entries.create(
-      fullEntry({ excerpt: null, coverImageCaption: '', brainstorm: null })
-    )
+    const entry = fx.archive.entries.create(fullEntry({ brainstorm: null }))
 
-    fx.archive.entries.update(
-      entry.id,
-      fullEntry({ excerpt: '', coverImageCaption: null, brainstorm: '', categories: ['Notes', 'Travel'] })
-    )
+    fx.archive.entries.update(entry.id, fullEntry({ brainstorm: '' }))
 
     expect(fx.archive.entries.listRevisions(entry.id)).toEqual([])
   })
@@ -136,25 +114,22 @@ describe('revisions on update', () => {
     fx.archive.entries.updateBrainstorm(entry.id, 'new ideas')
 
     expect(fx.archive.entries.listRevisions(entry.id)).toEqual([])
-    expect(fx.archive.entries.getBySlug('first-light')?.brainstorm).toBe('new ideas')
+    expect(fx.archive.entries.get(entry.id)?.brainstorm).toBe('new ideas')
   })
 })
 
 describe('revert to revision', () => {
-  it('restores content and categories, and snapshots the pre-revert content', () => {
+  it('restores content, keeps the folder, and snapshots the pre-revert content', () => {
     const entry = fx.archive.entries.create(fullEntry())
-    fx.archive.entries.update(
-      entry.id,
-      fullEntry({ title: 'Last light', coverImagePath: 'cover-b.jpg', categories: ['Other'] })
-    )
+    fx.archive.entries.update(entry.id, fullEntry({ title: 'Last light', body: 'Dusk.' }))
     const [original] = fx.archive.entries.listRevisions(entry.id)
 
     const reverted = fx.archive.entries.revertToRevision(entry.id, original.id)
 
     expect(reverted).toMatchObject({
       title: 'First light',
-      coverImagePath: 'cover-a.jpg',
-      categories: ['Notes', 'Travel']
+      body: 'The sun came up over the ridge.',
+      folderId: entry.folderId
     })
     const revisions = fx.archive.entries.listRevisions(entry.id)
     expect(revisions).toHaveLength(2)
@@ -173,71 +148,86 @@ describe('revert to revision', () => {
     expect(fx.archive.entries.listRevisions(entry.id)).toHaveLength(2)
   })
 
-  it('leaves the gallery media unchanged', () => {
-    const entry = fx.archive.entries.create(fullEntry())
-    fx.archive.entries.update(entry.id, fullEntry({ title: 'Last light', media: [] }))
-    const [original] = fx.archive.entries.listRevisions(entry.id)
-
-    expect(fx.archive.entries.revertToRevision(entry.id, original.id).media).toEqual([])
-  })
-
   it('a missing revision changes nothing', () => {
     const entry = fx.archive.entries.create(fullEntry())
 
     expect(() => fx.archive.entries.revertToRevision(entry.id, 999)).toThrow()
 
-    expect(fx.archive.entries.getBySlug('first-light')).toEqual(entry)
+    expect(fx.archive.entries.get(entry.id)).toEqual(entry)
     expect(fx.archive.entries.listRevisions(entry.id)).toEqual([])
   })
 })
 
+describe('trash', () => {
+  it('a trashed entry leaves the lists and folder counts, and restore brings it back', () => {
+    const entry = fx.archive.entries.create(fullEntry())
+
+    fx.archive.entries.trash(entry.id)
+
+    expect(fx.archive.entries.list(null)).toEqual([])
+    expect(fx.archive.entries.list(entry.folderId)).toEqual([])
+    expect(fx.archive.entries.listFolders().map((f) => f.count)).toEqual([0])
+    expect(fx.archive.entries.get(entry.id)?.deletedAt).not.toBeNull()
+
+    fx.archive.entries.restore(entry.id)
+
+    expect(fx.archive.entries.get(entry.id)?.deletedAt).toBeNull()
+    expect(fx.archive.entries.list(null).map((e) => e.id)).toEqual([entry.id])
+  })
+})
+
 describe('entry delete', () => {
-  it('removes the entry, its revisions, and its category links', () => {
+  it('removes the entry and its revisions, and lowers the folder count', () => {
     const entry = fx.archive.entries.create(fullEntry())
     fx.archive.entries.update(entry.id, fullEntry({ title: 'Last light' }))
 
     fx.archive.entries.delete(entry.id)
 
-    expect(fx.archive.entries.getBySlug('first-light')).toBeNull()
+    expect(fx.archive.entries.get(entry.id)).toBeNull()
     expect(fx.archive.entries.listRevisions(entry.id)).toEqual([])
-    expect(fx.archive.entries.listCategories().map((c) => c.count)).toEqual([0, 0])
+    expect(fx.archive.entries.listFolders().map((f) => f.count)).toEqual([0])
   })
 })
 
-describe('slugs', () => {
-  it('stores the slug as given, so a legacy slug survives a save next to its normalised form', () => {
-    const legacy = fx.archive.entries.create(fullEntry({ slug: 'My Post' }))
-    fx.archive.entries.create(fullEntry({ slug: 'my-post', title: 'Other' }))
+describe('folders', () => {
+  it('create, rename, reorder, and delete give the expected list with counts', () => {
+    const entry = fx.archive.entries.create(fullEntry())
+    const travel = fx.archive.entries.listFolders()[0]
+    const notes = fx.archive.entries.createFolder('  Notes ')
+    const ideas = fx.archive.entries.createFolder('Ideas')
 
-    const saved = fx.archive.entries.update(legacy.id, fullEntry({ slug: 'My Post', title: 'Renamed' }))
+    fx.archive.entries.renameFolder(ideas.id, 'Sketches')
+    fx.archive.entries.reorderFolders([ideas.id, notes.id, travel.id])
 
-    expect(saved.slug).toBe('My Post')
-    expect(fx.archive.entries.getBySlug('My Post')?.title).toBe('Renamed')
-    expect(fx.archive.entries.getBySlug('my-post')?.title).toBe('Other')
-  })
-})
-
-describe('categories', () => {
-  it('create, rename, reorder, favorite, and delete give the expected list with counts', () => {
-    fx.archive.entries.create(fullEntry({ categories: ['Travel'] }))
-    const travel = fx.archive.entries.listCategories()[0]
-    const notes = fx.archive.entries.createCategory('  Notes ')
-    const ideas = fx.archive.entries.createCategory('Ideas')
-
-    fx.archive.entries.renameCategory(ideas.id, 'Sketches')
-    fx.archive.entries.reorderCategories([ideas.id, notes.id, travel.id])
-    fx.archive.entries.setCategoryFavorite(travel.id, true)
-    fx.archive.entries.updateCategoryDescription(notes.id, 'Short notes')
-
-    expect(fx.archive.entries.listCategories()).toEqual([
-      { id: travel.id, name: 'Travel', count: 1, description: null, favorite: true },
-      { id: ideas.id, name: 'Sketches', count: 0, description: null, favorite: false },
-      { id: notes.id, name: 'Notes', count: 0, description: 'Short notes', favorite: false }
+    expect(fx.archive.entries.listFolders()).toEqual([
+      { id: ideas.id, name: 'Sketches', count: 0 },
+      { id: notes.id, name: 'Notes', count: 0 },
+      { id: travel.id, name: 'Travel', count: 1 }
     ])
 
-    fx.archive.entries.deleteCategory(travel.id)
+    fx.archive.entries.deleteFolder(travel.id)
 
-    expect(fx.archive.entries.listCategories().map((c) => c.name)).toEqual(['Sketches', 'Notes'])
-    expect(fx.archive.entries.getBySlug('first-light')?.categories).toEqual([])
+    expect(fx.archive.entries.listFolders().map((f) => f.name)).toEqual(['Sketches', 'Notes'])
+    expect(fx.archive.entries.get(entry.id)).toMatchObject({ title: 'First light', folderId: null })
+  })
+
+  it('createFolder with an existing name returns that folder', () => {
+    const first = fx.archive.entries.createFolder('Travel')
+
+    expect(fx.archive.entries.createFolder('Travel').id).toBe(first.id)
+    expect(fx.archive.entries.listFolders()).toHaveLength(1)
+  })
+})
+
+describe('thoughts', () => {
+  it('creates thoughts and lists them newest first', () => {
+    fx.archive.entries.createThought('first idea')
+    const second = fx.archive.entries.createThought('second idea')
+
+    expect(second).toMatchObject({ text: 'second idea' })
+    expect(fx.archive.entries.listThoughts().map((t) => t.text)).toEqual([
+      'second idea',
+      'first idea'
+    ])
   })
 })

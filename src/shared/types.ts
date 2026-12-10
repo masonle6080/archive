@@ -1,47 +1,27 @@
 export type MediaType = 'image' | 'video'
 
-export interface PostSummary {
+export interface EntrySummary {
   id: number
-  slug: string
   title: string
-  excerpt: string | null
-  coverImagePath: string | null
-  coverImageCaption: string | null
+  /** The entry's folder, or null when it has none. */
+  folderId: number | null
   createdAt: string
   updatedAt: string
-  categories: string[]
+  /** When the entry went to Recently Deleted, or null when it is not trashed. */
+  deletedAt: string | null
 }
 
-export interface MediaItem {
-  id: number
-  type: MediaType
-  filePath: string
-  altText: string | null
-  order: number
-}
-
-export interface PostDetail extends PostSummary {
+export interface Entry extends EntrySummary {
+  /** Markdown. Media live inline as `archive-media://<file>` references. */
   body: string
   brainstorm: string | null
-  media: MediaItem[]
 }
 
-export interface MediaInput {
-  type: MediaType
-  filePath: string
-  altText: string | null
-}
-
-export interface PostInput {
-  slug: string
+export interface EntryInput {
   title: string
-  excerpt: string | null
   body: string
-  coverImagePath: string | null
-  coverImageCaption: string | null
   brainstorm: string | null
-  categories: string[]
-  media: MediaInput[]
+  folderId: number | null
 }
 
 export interface ImportedMedia {
@@ -49,27 +29,33 @@ export interface ImportedMedia {
   type: MediaType
 }
 
-export interface Category {
+export interface Folder {
   id: number
   name: string
+  /** The number of entries in the folder, not counting trashed entries. */
   count: number
-  description: string | null
-  favorite: boolean
 }
+
+export type RevisionKind = 'auto' | 'checkpoint'
 
 export interface Revision {
   id: number
   createdAt: string
+  kind: RevisionKind
+  /** The checkpoint name; null for an `auto` snapshot. */
+  name: string | null
   title: string
 }
 
 export interface RevisionDetail extends Revision {
-  excerpt: string | null
   body: string
-  coverImagePath: string | null
-  coverImageCaption: string | null
   brainstorm: string | null
-  categories: string[]
+}
+
+export interface Thought {
+  id: number
+  text: string
+  createdAt: string
 }
 
 export type ThemeSource = 'system' | 'light' | 'dark'
@@ -80,8 +66,5 @@ export interface ThemeState {
 }
 
 export interface Settings {
-  userName: string
-  quotes: string[]
-  goals: string[]
   themeSource: ThemeSource
 }

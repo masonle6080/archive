@@ -1,24 +1,21 @@
 import { useEffect, useState } from 'react'
-import type { Category } from '../../../shared/types'
+import type { Folder } from '../../../shared/types'
 import type { Route } from '@renderer/lib/route'
-import { todaysJournalLine } from '@renderer/lib/journalLine'
 
 export function Sidebar({
-  categories,
+  folders,
   route,
-  onSelectHome,
   onSelectSettings,
-  onSelectCategory,
-  onCategoriesChanged
+  onSelectFolder,
+  onFoldersChanged
 }: {
-  categories: Category[]
+  folders: Folder[]
   route: Route
-  onSelectHome: () => void
   onSelectSettings: () => void
-  onSelectCategory: (id: number | null) => void
-  onCategoriesChanged: () => void
+  onSelectFolder: (id: number | null) => void
+  onFoldersChanged: () => void
 }): JSX.Element {
-  const [order, setOrder] = useState<Category[]>(categories)
+  const [order, setOrder] = useState<Folder[]>(folders)
   const [draggedId, setDraggedId] = useState<number | null>(null)
   const [dragOverId, setDragOverId] = useState<number | null>(null)
   const [renamingId, setRenamingId] = useState<number | null>(null)
@@ -26,16 +23,12 @@ export function Sidebar({
   const [adding, setAdding] = useState(false)
   const [newName, setNewName] = useState('')
 
-  useEffect(() => setOrder(categories), [categories])
+  useEffect(() => setOrder(folders), [folders])
 
-  const tabClass = (active: boolean, favorite = false): string =>
+  const tabClass = (active: boolean): string =>
     [
       'w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition-colors',
-      active
-        ? 'bg-line-100 text-ink-800'
-        : favorite
-          ? 'text-ink-800 hover:bg-line-100'
-          : 'text-ink-500 hover:bg-line-100 hover:text-ink-800'
+      active ? 'bg-line-100 text-ink-800' : 'text-ink-500 hover:bg-line-100 hover:text-ink-800'
     ].join(' ')
 
   // Where `draggedId` would land if dropped on `targetId` — null if that
@@ -67,10 +60,10 @@ export function Sidebar({
 
     setOrder(next)
     setDraggedId(null)
-    window.api.categories.reorder(next.map((c) => c.id)).then(onCategoriesChanged)
+    window.api.folders.reorder(next.map((c) => c.id)).then(onFoldersChanged)
   }
 
-  function startRename(c: Category): void {
+  function startRename(c: Folder): void {
     setRenamingId(c.id)
     setRenameValue(c.name)
   }
@@ -78,30 +71,25 @@ export function Sidebar({
   async function commitRename(): Promise<void> {
     if (renamingId === null) return
     const name = renameValue.trim()
-    if (name) await window.api.categories.rename(renamingId, name)
+    if (name) await window.api.folders.rename(renamingId, name)
     setRenamingId(null)
-    onCategoriesChanged()
+    onFoldersChanged()
   }
 
-  async function remove(c: Category): Promise<void> {
+  async function remove(c: Folder): Promise<void> {
     const warning =
       c.count > 0
-        ? `Delete "${c.name}"? ${c.count} ${c.count === 1 ? 'entry' : 'entries'} will lose this category (the entries themselves are kept).`
+        ? `Delete "${c.name}"? ${c.count} ${c.count === 1 ? 'entry' : 'entries'} will have no folder (the entries themselves are kept).`
         : `Delete "${c.name}"?`
     if (!confirm(warning)) return
-    if (route.kind === 'category' && route.id === c.id) onSelectCategory(null)
-    await window.api.categories.delete(c.id)
-    onCategoriesChanged()
+    if (route.kind === 'folder' && route.id === c.id) onSelectFolder(null)
+    await window.api.folders.delete(c.id)
+    onFoldersChanged()
   }
 
-  async function toggleFavorite(c: Category): Promise<void> {
-    await window.api.categories.setFavorite(c.id, !c.favorite)
-    onCategoriesChanged()
-  }
-
-  async function handleContextMenu(e: React.MouseEvent, c: Category): Promise<void> {
+  async function handleContextMenu(e: React.MouseEvent, c: Folder): Promise<void> {
     e.preventDefault()
-    const action = await window.api.categories.contextMenu()
+    const action = await window.api.folders.contextMenu()
     if (action === 'rename') startRename(c)
     else if (action === 'delete') remove(c)
   }
@@ -111,23 +99,22 @@ export function Sidebar({
     setAdding(false)
     setNewName('')
     if (!name) return
-    await window.api.categories.create(name)
-    onCategoriesChanged()
+    await window.api.folders.create(name)
+    onFoldersChanged()
   }
 
   return (
     <aside className="w-52 shrink-0 border-r border-line-200/70 px-4 py-8 flex flex-col">
       <button
-        onClick={onSelectHome}
-        className="font-serif font-medium text-lg text-left text-ink-800 hover:text-accent-600 transition-colors px-3 mb-1"
+        onClick={() => onSelectFolder(null)}
+        className="font-serif font-medium text-lg text-left text-ink-800 hover:text-accent-600 transition-colors px-3 mb-8"
       >
         Archive
       </button>
-      <p className="px-3 text-xs text-ink-400 mb-8">{todaysJournalLine()}</p>
       <nav className="flex flex-col gap-1">
         <button
-          onClick={() => onSelectCategory(null)}
-          className={tabClass(route.kind === 'category' && route.id === null)}
+          onClick={() => onSelectFolder(null)}
+          className={tabClass(route.kind === 'folder' && route.id === null)}
         >
           All
         </button>
@@ -156,29 +143,13 @@ export function Sidebar({
                 className="flex-1 text-sm bg-transparent outline-none border-b border-line-300 px-3 py-2"
               />
             ) : (
-              <>
-                <button
-                  onClick={() => toggleFavorite(c)}
-                  className={[
-                    'shrink-0 px-1 transition-opacity',
-                    c.favorite
-                      ? 'text-accent-500'
-                      : 'text-ink-300 opacity-0 group-hover:opacity-100 hover:text-accent-400'
-                  ].join(' ')}
-                  aria-label={c.favorite ? 'Unfavorite category' : 'Favorite category'}
-                >
-                  {c.favorite ? '★' : '☆'}
-                </button>
-                <button
-                  onClick={() => onSelectCategory(c.id)}
-                  onContextMenu={(e) => handleContextMenu(e, c)}
-                  className={
-                    tabClass(route.kind === 'category' && route.id === c.id, c.favorite) + ' flex-1'
-                  }
-                >
-                  {c.name}
-                </button>
-              </>
+              <button
+                onClick={() => onSelectFolder(c.id)}
+                onContextMenu={(e) => handleContextMenu(e, c)}
+                className={tabClass(route.kind === 'folder' && route.id === c.id) + ' flex-1'}
+              >
+                {c.name}
+              </button>
             )}
             <span
               draggable
@@ -209,7 +180,7 @@ export function Sidebar({
             }
           }}
           onBlur={commitAdd}
-          placeholder="Category name…"
+          placeholder="Folder name…"
           className="mt-3 mx-3 text-sm bg-transparent outline-none border-b border-line-300 py-1 placeholder:text-ink-300"
         />
       ) : (
@@ -217,7 +188,7 @@ export function Sidebar({
           onClick={() => setAdding(true)}
           className="mt-3 px-3 text-left text-sm text-ink-400 hover:text-accent-600 transition-colors"
         >
-          + New category
+          + New folder
         </button>
       )}
 

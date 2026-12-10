@@ -11,7 +11,7 @@ import {
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { getThemeSource, setThemeSource, getSettings, updateSettings } from './settings'
-import type { ThemeSource, Settings, PostInput } from '../shared/types'
+import type { ThemeSource, Settings, EntryInput } from '../shared/types'
 import { openArchive } from './archive'
 import { findFfmpeg } from './ffmpeg'
 import { startMediaServer } from './media-server'
@@ -179,11 +179,21 @@ app.whenReady().then(async () => {
   // Open the archive once, in the same data folder as before: the SQLite
   // database and media files live under userData.
   const userDataDir = app.getPath('userData')
-  const archive = openArchive({
-    db: join(userDataDir, 'blog.db'),
-    mediaDir: join(userDataDir, 'media'),
-    ffmpegPath: findFfmpeg()
-  })
+  let archive: ReturnType<typeof openArchive>
+  try {
+    archive = openArchive({
+      db: join(userDataDir, 'blog.db'),
+      mediaDir: join(userDataDir, 'media'),
+      ffmpegPath: findFfmpeg()
+    })
+  } catch (error) {
+    // A failed migration rolls back and leaves the database as it was. Do
+    // not run on a half-open archive.
+    console.error('[archive] open failed', error)
+    dialog.showErrorBox('Archive could not open its database', String(error))
+    app.exit(1)
+    return
+  }
 
   const mediaServer = await startMediaServer(archive.media.serve)
   app.on('will-quit', () => void mediaServer.close())
@@ -199,38 +209,40 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('settings:get', () => getSettings())
   ipcMain.handle('settings:update', (_event, patch: Partial<Settings>) => updateSettings(patch))
-  ipcMain.handle('posts:list', (_event, categoryId: number | null) => archive.entries.list(categoryId))
-  ipcMain.handle('posts:getBySlug', (_event, slug: string) => archive.entries.getBySlug(slug))
-  ipcMain.handle('posts:create', (_event, input: PostInput) => archive.entries.create(input))
-  ipcMain.handle('posts:update', (_event, id: number, input: PostInput) => archive.entries.update(id, input))
-  ipcMain.handle('posts:updateBrainstorm', (_event, id: number, text: string) =>
+  ipcMain.handle('entries:list', (_event, folderId: number | null) => archive.entries.list(folderId))
+  ipcMain.handle('entries:get', (_event, id: number) => archive.entries.get(id))
+  ipcMain.handle('entries:create', (_event, input: EntryInput) => archive.entries.create(input))
+  ipcMain.handle('entries:update', (_event, id: number, input: EntryInput) =>
+    archive.entries.update(id, input)
+  )
+  ipcMain.handle('entries:updateBrainstorm', (_event, id: number, text: string) =>
     archive.entries.updateBrainstorm(id, text)
   )
-  ipcMain.handle('posts:delete', (_event, id: number) => archive.entries.delete(id))
-  ipcMain.handle('posts:listRevisions', (_event, postId: number) => archive.entries.listRevisions(postId))
-  ipcMain.handle('posts:getRevision', (_event, postId: number, revisionId: number) =>
-    archive.entries.getRevision(postId, revisionId)
+  ipcMain.handle('entries:trash', (_event, id: number) => archive.entries.trash(id))
+  ipcMain.handle('entries:restore', (_event, id: number) => archive.entries.restore(id))
+  ipcMain.handle('entries:delete', (_event, id: number) => archive.entries.delete(id))
+  ipcMain.handle('entries:listRevisions', (_event, entryId: number) =>
+    archive.entries.listRevisions(entryId)
   )
-  ipcMain.handle('posts:revertToRevision', (_event, postId: number, revisionId: number) =>
-    archive.entries.revertToRevision(postId, revisionId)
+  ipcMain.handle('entries:getRevision', (_event, entryId: number, revisionId: number) =>
+    archive.entries.getRevision(entryId, revisionId)
   )
-  ipcMain.handle('categories:list', () => archive.entries.listCategories())
-  ipcMain.handle('categories:create', (_event, name: string) => archive.entries.createCategory(name))
-  ipcMain.handle('categories:rename', (_event, id: number, name: string) =>
-    archive.entries.renameCategory(id, name)
+  ipcMain.handle('entries:revertToRevision', (_event, entryId: number, revisionId: number) =>
+    archive.entries.revertToRevision(entryId, revisionId)
   )
-  ipcMain.handle('categories:delete', (_event, id: number) => archive.entries.deleteCategory(id))
-  ipcMain.handle('categories:reorder', (_event, orderedIds: number[]) =>
-    archive.entries.reorderCategories(orderedIds)
+  ipcMain.handle('folders:list', () => archive.entries.listFolders())
+  ipcMain.handle('folders:create', (_event, name: string) => archive.entries.createFolder(name))
+  ipcMain.handle('folders:rename', (_event, id: number, name: string) =>
+    archive.entries.renameFolder(id, name)
   )
-  ipcMain.handle('categories:updateDescription', (_event, id: number, description: string) =>
-    archive.entries.updateCategoryDescription(id, description)
+  ipcMain.handle('folders:delete', (_event, id: number) => archive.entries.deleteFolder(id))
+  ipcMain.handle('folders:reorder', (_event, orderedIds: number[]) =>
+    archive.entries.reorderFolders(orderedIds)
   )
-  ipcMain.handle('categories:setFavorite', (_event, id: number, favorite: boolean) =>
-    archive.entries.setCategoryFavorite(id, favorite)
-  )
+  ipcMain.handle('thoughts:list', () => archive.entries.listThoughts())
+  ipcMain.handle('thoughts:create', (_event, text: string) => archive.entries.createThought(text))
   ipcMain.handle('media:import', (_event, sourcePath: string) => archive.media.import(sourcePath))
-  ipcMain.handle('categories:contextMenu', (event) => {
+  ipcMain.handle('folders:contextMenu', (event) => {
     return new Promise<'rename' | 'delete' | null>((resolve) => {
       let resolved = false
       const settle = (value: 'rename' | 'delete' | null): void => {

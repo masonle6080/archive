@@ -1,12 +1,13 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 import type {
-  PostSummary,
-  PostDetail,
-  PostInput,
+  Entry,
+  EntryInput,
+  EntrySummary,
+  Folder,
   ImportedMedia,
-  Category,
   Revision,
   RevisionDetail,
+  Thought,
   ThemeSource,
   ThemeState,
   Settings
@@ -16,26 +17,31 @@ type MenuChannel = 'menu:new-entry' | 'menu:save'
 
 interface Api {
   getVersion: () => Promise<string>
-  posts: {
-    list: (categoryId: number | null) => Promise<PostSummary[]>
-    getBySlug: (slug: string) => Promise<PostDetail | null>
-    create: (input: PostInput) => Promise<PostDetail>
-    update: (id: number, input: PostInput) => Promise<PostDetail>
+  entries: {
+    /** Entries not in the trash; all of them when `folderId` is null. */
+    list: (folderId: number | null) => Promise<EntrySummary[]>
+    get: (id: number) => Promise<Entry | null>
+    create: (input: EntryInput) => Promise<Entry>
+    update: (id: number, input: EntryInput) => Promise<Entry>
     updateBrainstorm: (id: number, text: string) => Promise<void>
+    trash: (id: number) => Promise<void>
+    restore: (id: number) => Promise<void>
     delete: (id: number) => Promise<void>
-    listRevisions: (postId: number) => Promise<Revision[]>
-    getRevision: (postId: number, revisionId: number) => Promise<RevisionDetail | null>
-    revertToRevision: (postId: number, revisionId: number) => Promise<PostDetail>
+    listRevisions: (entryId: number) => Promise<Revision[]>
+    getRevision: (entryId: number, revisionId: number) => Promise<RevisionDetail | null>
+    revertToRevision: (entryId: number, revisionId: number) => Promise<Entry>
   }
-  categories: {
-    list: () => Promise<Category[]>
-    create: (name: string) => Promise<Category>
+  folders: {
+    list: () => Promise<Folder[]>
+    create: (name: string) => Promise<Folder>
     rename: (id: number, name: string) => Promise<void>
     delete: (id: number) => Promise<void>
     reorder: (orderedIds: number[]) => Promise<void>
     contextMenu: () => Promise<'rename' | 'delete' | null>
-    updateDescription: (id: number, description: string) => Promise<void>
-    setFavorite: (id: number, favorite: boolean) => Promise<void>
+  }
+  thoughts: {
+    list: () => Promise<Thought[]>
+    create: (text: string) => Promise<Thought>
   }
   media: {
     /** `http://127.0.0.1:<port>/<secret>/`; append an encoded file name. */

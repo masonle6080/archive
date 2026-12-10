@@ -3,15 +3,10 @@ import { join } from 'path'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import type { Settings, ThemeSource } from '../shared/types'
 
+// Settings hold only the theme. The Home view's user name, quotes, and goals
+// are gone: readSettings drops them, so the next write removes them from disk.
 const DEFAULT_SETTINGS: Settings = {
-  themeSource: 'system',
-  userName: '',
-  quotes: [
-    'The unexamined life is not worth living. — Socrates',
-    'What we plant in the soil of contemplation, we shall reap in the harvest of action. — Meister Eckhart',
-    'Do the best you can until you know better. Then when you know better, do better. — Maya Angelou'
-  ],
-  goals: []
+  themeSource: 'system'
 }
 
 function settingsPath(): string {
@@ -27,17 +22,7 @@ function readSettings(): Settings {
       themeSource:
         parsed.themeSource === 'light' || parsed.themeSource === 'dark' || parsed.themeSource === 'system'
           ? parsed.themeSource
-          : DEFAULT_SETTINGS.themeSource,
-      userName: typeof parsed.userName === 'string' ? parsed.userName : DEFAULT_SETTINGS.userName,
-      quotes:
-        Array.isArray(parsed.quotes) && parsed.quotes.every((q: unknown) => typeof q === 'string')
-          ? parsed.quotes
-          : DEFAULT_SETTINGS.quotes,
-      goals: Array.isArray(parsed.goals) && parsed.goals.every((g: unknown) => typeof g === 'string')
-        ? parsed.goals
-        : typeof parsed.goals === 'string' && parsed.goals
-          ? [parsed.goals]
-          : DEFAULT_SETTINGS.goals
+          : DEFAULT_SETTINGS.themeSource
     }
   } catch {
     return DEFAULT_SETTINGS
@@ -53,7 +38,7 @@ export function getSettings(): Settings {
 }
 
 export function updateSettings(patch: Partial<Settings>): Settings {
-  const next = { ...readSettings(), ...patch }
+  const next: Settings = { ...readSettings(), ...(patch.themeSource ? { themeSource: patch.themeSource } : {}) }
   writeSettings(next)
   return next
 }
