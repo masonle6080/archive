@@ -166,28 +166,30 @@ export function createMediaLibrary(
     return new Response(buffer, { status: partial ? 206 : 200, headers })
   }
 
-  // A file is referenced when an entry's cover image, a gallery media row, or
-  // a revision's cover image names it.
-  function referencedFiles(): Set<string> {
-    const rows = db
+  // A file is referenced when an entry body (trashed entries too), a revision
+  // body, or a thought names it. The test is a plain substring match on the
+  // file name, so a file is kept whatever syntax names it.
+  function referenceText(): string {
+    const texts = db
       .prepare(
-        `SELECT cover_image_path AS name FROM post WHERE cover_image_path IS NOT NULL
-         UNION SELECT file_path FROM media
-         UNION SELECT cover_image_path FROM post_revision WHERE cover_image_path IS NOT NULL`
+        `SELECT body FROM entry
+         UNION ALL SELECT body FROM revision
+         UNION ALL SELECT text FROM thought`
       )
-      .all() as { name: string }[]
-    return new Set(rows.map((r) => r.name))
+      .pluck()
+      .all() as string[]
+    return texts.join('\n')
   }
 
   // Deletes only regular, non-dot files with a supported extension that no
   // reference names. Subdirectories, dotfiles, and other files stay.
   function sweep(): void {
-    const referenced = referencedFiles()
+    const referenced = referenceText()
     for (const dirent of readdirSync(mediaDir, { withFileTypes: true })) {
       const name = dirent.name
       if (!dirent.isFile() || name.startsWith('.')) continue
       if (!MEDIA_TYPES[extname(name).toLowerCase()]) continue
-      if (referenced.has(name)) continue
+      if (referenced.includes(name)) continue
       rmSync(join(mediaDir, name), { force: true })
     }
   }

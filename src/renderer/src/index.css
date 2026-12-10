@@ -2,118 +2,531 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Archive's token set, after the macOS Human Interface Guidelines.
+   - Labels are one color at four alpha levels (primary to quaternary).
+   - Separators and fills are translucent, so they read on vibrancy too.
+   - --accent is the macOS accent color, set at runtime from the main process
+     (see lib/appearance.ts). The value here is the fallback (system blue).
+   Colors used with Tailwind opacity modifiers are RGB triplets. */
 @layer base {
-  /* Matches the Memnon frontend: dark is its charcoal surfaces, ivory text and
-     parchment accent; light is a warm counterpart of the same steps. */
   :root {
-    --color-paper: 247 245 240;
+    color-scheme: light;
+    --accent: 0 122 255;
+    --content: 255 255 255;
+    --red: 255 59 48;
 
-    --color-line-50: 239 236 229;
-    --color-line-100: 231 227 218;
-    --color-line-200: 220 215 204;
-    --color-line-300: 201 195 182;
+    --label: rgba(0, 0, 0, 0.85);
+    --label-2: rgba(0, 0, 0, 0.5);
+    --label-3: rgba(0, 0, 0, 0.26);
+    --label-4: rgba(0, 0, 0, 0.1);
 
-    --color-ink-300: 170 164 153;
-    --color-ink-400: 134 130 122;
-    --color-ink-500: 107 103 95;
-    --color-ink-600: 85 81 74;
-    --color-ink-700: 58 55 50;
-    --color-ink-800: 31 29 26;
-    --color-ink-900: 18 17 15;
+    --separator: rgba(0, 0, 0, 0.1);
 
-    --color-accent-400: 179 166 133;
-    --color-accent-500: 133 117 83;
-    --color-accent-600: 107 93 64;
+    --fill-1: rgba(0, 0, 0, 0.1);
+    --fill-2: rgba(0, 0, 0, 0.08);
+    --fill-3: rgba(0, 0, 0, 0.05);
+    --fill-4: rgba(0, 0, 0, 0.03);
 
-    --color-rose-600: 162 76 70;
+    /* A selected row when its list does not have focus. */
+    --selection-inactive: rgba(0, 0, 0, 0.1);
   }
 
   .dark {
-    --color-paper: 25 25 25;
+    color-scheme: dark;
+    --content: 30 30 30;
+    --red: 255 69 58;
 
-    --color-line-50: 33 33 33;
-    --color-line-100: 40 40 40;
-    --color-line-200: 54 54 54;
-    --color-line-300: 71 71 71;
+    --label: rgba(255, 255, 255, 0.85);
+    --label-2: rgba(255, 255, 255, 0.55);
+    --label-3: rgba(255, 255, 255, 0.25);
+    --label-4: rgba(255, 255, 255, 0.1);
 
-    --color-ink-300: 96 93 87;
-    --color-ink-400: 134 130 122;
-    --color-ink-500: 157 152 143;
-    --color-ink-600: 179 174 164;
-    --color-ink-700: 211 206 196;
-    --color-ink-800: 236 232 223;
-    --color-ink-900: 245 242 236;
+    --separator: rgba(255, 255, 255, 0.1);
 
-    --color-accent-400: 168 157 134;
-    --color-accent-500: 219 208 184;
-    --color-accent-600: 201 189 163;
+    --fill-1: rgba(255, 255, 255, 0.1);
+    --fill-2: rgba(255, 255, 255, 0.08);
+    --fill-3: rgba(255, 255, 255, 0.05);
+    --fill-4: rgba(255, 255, 255, 0.03);
 
-    --color-rose-600: 217 140 132;
+    --selection-inactive: rgba(255, 255, 255, 0.1);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    /* Transparent, so the window's sidebar vibrancy shows behind the sidebar. */
+    background: transparent;
   }
 
   body {
-    @apply bg-paper text-ink-700 font-sans antialiased;
+    @apply text-label font-sans text-[13px] leading-[1.35] antialiased;
+    /* Mac apps do not select interface text, and use the arrow cursor. */
+    user-select: none;
+    cursor: default;
   }
 
-  /* macOS "Always show scrollbars" renders Chromium's default gray track
-     even on short pages, reading as a stray UI element — style it to sit
-     quietly instead of matching the OS chrome. */
-  main::-webkit-scrollbar {
-    width: 10px;
+  button {
+    cursor: default;
   }
-  main::-webkit-scrollbar-track {
-    background: transparent;
+
+  input,
+  textarea,
+  [contenteditable='true'],
+  .selectable {
+    user-select: text;
   }
-  main::-webkit-scrollbar-thumb {
-    background-color: rgb(var(--color-ink-300) / 0.5);
-    border: 3px solid transparent;
-    background-clip: content-box;
-    border-radius: 9999px;
+
+  :focus {
+    outline: none;
   }
-  main::-webkit-scrollbar-thumb:hover {
-    background-color: rgb(var(--color-ink-400) / 0.7);
+
+  :focus-visible {
+    outline: 3px solid rgb(var(--accent) / 0.5);
+    outline-offset: -1px;
+    border-radius: 6px;
+  }
+
+  /* The entry list shows its focus through the selected row (accent fill),
+     not a ring; with no selected row, it shows the ring. The sidebar's items
+     take the focus themselves (roving tabindex) and show the ring. */
+  [role='listbox'][aria-activedescendant]:focus-visible {
+    outline: none;
+  }
+  [role='listbox']:focus-visible {
+    outline-offset: -3px;
   }
 }
 
 @layer components {
-  .prose-journal {
-    @apply text-ink-700 leading-7;
+  /* A unified toolbar row: as tall as the traffic-light area, and a handle to
+     drag the window. Controls in it opt out of the drag region. */
+  .toolbar {
+    height: 52px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    -webkit-app-region: drag;
   }
-  .prose-journal h1,
-  .prose-journal h2,
-  .prose-journal h3 {
-    @apply font-semibold tracking-tight text-ink-800 mt-8 mb-3;
+  .toolbar button,
+  .toolbar input,
+  .toolbar [role='button'] {
+    -webkit-app-region: no-drag;
   }
-  .prose-journal h1,
-  .prose-journal h2 {
-    @apply font-serif font-medium;
+
+  /* An icon button in a toolbar. */
+  .tool-button {
+    @apply flex h-7 min-w-7 items-center justify-center rounded-sm px-1 text-label-2;
   }
-  .prose-journal p {
-    @apply mb-5;
+  .tool-button:hover:not(:disabled) {
+    @apply bg-fill-2 text-label;
   }
-  .prose-journal a {
-    @apply text-accent-600 underline underline-offset-4 decoration-accent-600/30 hover:decoration-accent-600;
+  .tool-button:active:not(:disabled) {
+    @apply bg-fill-1;
   }
-  .prose-journal img {
-    @apply rounded-md my-6;
+  .tool-button:disabled {
+    @apply text-label-3;
   }
-  .prose-journal blockquote {
-    @apply border-l-2 border-line-300 pl-4 text-ink-500;
+
+  /* Entry text: New York by default, SF Pro when the body font is sans. */
+  .entry-text {
+    @apply font-serif;
   }
-  .prose-journal ul,
-  .prose-journal ol {
-    @apply mb-5 pl-5;
+  :root[data-body-font='sans'] .entry-text {
+    @apply font-sans;
   }
-  .prose-journal ul {
-    @apply list-disc;
+
+  .entry-title {
+    @apply text-[28px] font-bold leading-tight;
+    outline: none;
   }
-  .prose-journal ol {
-    @apply list-decimal;
+
+  /* The entry body: the TipTap (ProseMirror) editor. */
+  .entry-body {
+    @apply text-[17px] leading-[1.6] text-label;
+    min-height: 40vh;
+    outline: none;
+    caret-color: rgb(var(--accent));
   }
-  .prose-journal li {
-    @apply mb-1;
+  .entry-body > * + * {
+    margin-top: 0.9em;
   }
-  .prose-journal code {
-    @apply font-mono text-[0.875em] bg-line-100 px-1 py-0.5 rounded;
+  .entry-body p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    @apply pointer-events-none float-left h-0 text-label-3;
+  }
+  .entry-body h1,
+  .entry-body h2,
+  .entry-body h3,
+  .entry-body h4,
+  .entry-body h5,
+  .entry-body h6 {
+    @apply font-semibold leading-tight;
+    margin-top: 1.4em;
+  }
+  .entry-body > :first-child {
+    margin-top: 0;
+  }
+  .entry-body h1 {
+    font-size: 1.5em;
+  }
+  .entry-body h2 {
+    font-size: 1.3em;
+  }
+  .entry-body h3 {
+    font-size: 1.1em;
+  }
+  .entry-body a {
+    @apply text-accent underline decoration-accent/40 underline-offset-2;
+    cursor: text;
+  }
+  .entry-body img.entry-image {
+    @apply rounded-md;
+    display: block;
+    max-width: 100%;
+    height: auto;
+  }
+  .entry-body img.entry-image.ProseMirror-selectednode,
+  .entry-video.is-selected video {
+    outline: 3px solid rgb(var(--accent) / 0.6);
+    outline-offset: 2px;
+  }
+  .entry-video video {
+    @apply rounded-md bg-black;
+    display: block;
+    width: 100%;
+    max-height: 70vh;
+  }
+  .entry-body blockquote {
+    @apply border-l-2 pl-4 text-label-2;
+    border-color: var(--separator);
+  }
+  .entry-body ul {
+    @apply list-disc pl-6;
+  }
+  .entry-body ol {
+    @apply list-decimal pl-6;
+  }
+  .entry-body li + li {
+    margin-top: 0.25em;
+  }
+  .entry-body li > p + *,
+  .entry-body li > * + p {
+    margin-top: 0.4em;
+  }
+  .entry-body ul[data-type='taskList'] {
+    @apply list-none pl-0.5;
+  }
+  .entry-body ul[data-type='taskList'] > li {
+    @apply flex items-start gap-2;
+  }
+  .entry-body ul[data-type='taskList'] > li > label {
+    @apply relative mt-[0.3em] flex-none;
+    user-select: none;
+  }
+  .entry-body ul[data-type='taskList'] > li > label input {
+    @apply h-[15px] w-[15px];
+    accent-color: rgb(var(--accent));
+  }
+  .entry-body ul[data-type='taskList'] > li > div {
+    @apply min-w-0 flex-1;
+  }
+  .entry-body ul[data-type='taskList'] > li[data-checked='true'] > div {
+    @apply text-label-2 line-through decoration-label-3;
+  }
+  .entry-body code {
+    @apply rounded-sm bg-fill-3 px-1 font-mono text-[0.85em];
+  }
+  .entry-body pre {
+    @apply overflow-x-auto rounded-md bg-fill-3 p-3 font-mono text-[13px] leading-normal;
+  }
+  .entry-body pre code {
+    @apply bg-transparent p-0;
+  }
+  .entry-body .html-source {
+    @apply font-mono text-[12px] text-label-2;
+  }
+  .entry-body hr {
+    border: 0;
+    border-top: 0.5px solid var(--separator);
+    margin-block: 1.4em;
+  }
+  .entry-body hr.ProseMirror-selectednode {
+    border-top-color: rgb(var(--accent));
+  }
+  .entry-body .ProseMirror-gapcursor:after {
+    border-top-color: var(--label);
+  }
+
+  /* The floating toolbar over a selection, and the Format popover. */
+  .floating-toolbar,
+  .popover {
+    @apply rounded-lg border-hairline bg-content text-label;
+    border-color: var(--separator);
+    box-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.05),
+      0 8px 24px rgba(0, 0, 0, 0.16);
+  }
+  .dark .floating-toolbar,
+  .dark .popover {
+    @apply bg-[#2c2c2e];
+  }
+  .floating-toolbar {
+    @apply flex items-center gap-0.5 p-1;
+  }
+  .floating-button {
+    @apply flex h-7 w-7 items-center justify-center rounded-sm text-[14px] text-label;
+  }
+  .floating-button:hover {
+    @apply bg-fill-2;
+  }
+  .floating-button.is-active,
+  .segment-button.is-active {
+    @apply bg-accent/15 text-accent;
+  }
+  .segment-button {
+    @apply flex h-7 items-center justify-center rounded-sm bg-fill-3 text-[14px] text-label;
+  }
+  .segment-button:hover:not(.is-active) {
+    @apply bg-fill-2;
+  }
+  /* A segmented control (NSSegmentedControl): the selected segment is a
+     raised plate on a recessed track. */
+  .segmented {
+    @apply flex rounded-md bg-fill-2 p-[2px];
+  }
+  .segmented-item {
+    @apply flex h-[22px] min-w-0 flex-1 items-center justify-center rounded-sm px-2 text-[12px] text-label;
+  }
+  .segmented-item.is-selected {
+    @apply bg-content font-medium;
+    box-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.06),
+      0 1px 2px rgba(0, 0, 0, 0.12);
+  }
+  .dark .segmented-item.is-selected {
+    background: var(--label-3);
+    box-shadow: none;
+  }
+
+  /* A popup button (NSPopUpButton): the current choice and a double chevron;
+     clicking opens a native menu. */
+  .popup-button {
+    @apply flex h-[22px] max-w-full items-center gap-1.5 rounded-sm bg-fill-3 pl-2 pr-1.5 text-[13px] text-label;
+    box-shadow: inset 0 0 0 0.5px var(--separator);
+  }
+  .popup-button:hover:not(:disabled) {
+    @apply bg-fill-2;
+  }
+  .popup-button:disabled {
+    @apply text-label-3;
+  }
+
+  /* Label and value rows in the inspector, like a Get Info window: labels
+     right-aligned in a narrow column. */
+  .info-grid {
+    @apply grid grid-cols-[72px_minmax(0,1fr)] items-baseline gap-x-2.5 gap-y-1.5 text-[12px];
+  }
+  .info-grid dt {
+    @apply text-right text-label-2;
+  }
+  .info-grid dd {
+    @apply min-w-0 text-label;
+  }
+
+  /* A push button (NSButton, rounded bezel). The default button of a sheet
+     or banner is filled with the accent color, and Return presses it. */
+  .push-button {
+    @apply flex h-[22px] items-center justify-center rounded-sm bg-content px-2.5 text-[13px] text-label;
+    min-width: 64px;
+    box-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.16),
+      0 0.5px 1.5px rgba(0, 0, 0, 0.12);
+  }
+  .dark .push-button {
+    background: rgba(255, 255, 255, 0.2);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
+  }
+  .push-button:active:not(:disabled) {
+    filter: brightness(0.92);
+  }
+  .push-button:disabled {
+    @apply text-label-3;
+  }
+  .push-button.is-default:not(:disabled) {
+    @apply bg-accent text-white;
+    box-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.2);
+  }
+
+  /* A text field (NSTextField, rounded bezel). */
+  .text-field {
+    @apply h-[22px] w-full rounded-sm bg-content px-1.5 text-[13px] text-label placeholder:text-label-3;
+    box-shadow: inset 0 0 0 0.5px var(--label-4), inset 0 0.5px 1px rgba(0, 0, 0, 0.08);
+  }
+  .dark .text-field {
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .text-field:focus-visible {
+    outline: 3px solid rgb(var(--accent) / 0.5);
+    outline-offset: 0;
+    border-radius: 6px;
+  }
+
+  /* A search field (NSSearchField): a rounded fill with a magnifier, and a
+     clear button while it holds text. */
+  .search-field {
+    @apply flex h-7 items-center gap-1 rounded-md bg-fill-3 pl-1.5 pr-1 text-label-2;
+    -webkit-app-region: no-drag;
+  }
+  .search-field:focus-within {
+    outline: 3px solid rgb(var(--accent) / 0.5);
+    outline-offset: 0;
+  }
+  .search-field input {
+    @apply h-full min-w-0 flex-1 bg-transparent text-[13px] text-label outline-none placeholder:text-label-3;
+  }
+  .search-field input::-webkit-search-cancel-button {
+    display: none;
+  }
+
+  /* A document-modal sheet: it slides down from under the toolbar, centered
+     on the window, and blocks the window until it closes. */
+  .sheet {
+    @apply rounded-xl bg-content text-label;
+    box-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.12),
+      0 16px 48px rgba(0, 0, 0, 0.24);
+    animation: sheet-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+  .dark .sheet {
+    @apply bg-[#2c2c2e];
+    box-shadow:
+      0 0 0 0.5px rgba(255, 255, 255, 0.12),
+      0 16px 48px rgba(0, 0, 0, 0.5);
+  }
+  @keyframes sheet-in {
+    from {
+      transform: translateY(-24px);
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sheet {
+      animation: none;
+    }
+  }
+
+  /* A row of the inspector's History list. */
+  .history-row {
+    @apply flex w-full flex-col items-start rounded-sm px-2 py-1.5 text-left;
+  }
+  .history-row:hover:not(.is-selected) {
+    @apply bg-fill-3;
+  }
+  .history-row.is-selected {
+    @apply bg-accent text-white;
+  }
+  .history-row.is-selected * {
+    @apply text-white;
+  }
+
+  .popover-row {
+    @apply flex h-[24px] w-full items-center gap-1 rounded-sm px-1.5 text-[13px] text-label;
+  }
+  .popover-row:hover {
+    @apply bg-accent text-white;
+  }
+  .popover-row:hover span {
+    @apply text-white;
+  }
+  .popover-separator {
+    @apply mx-1.5 my-1 border-t-hairline;
+  }
+}
+
+/* Thin, quiet scrollbars, like overlay scrollers, even when macOS is set to
+   always show scroll bars. */
+@layer base {
+  ::-webkit-scrollbar {
+    width: 11px;
+    height: 11px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--label-4);
+    border: 3px solid transparent;
+    background-clip: content-box;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--label-3);
+  }
+}
+
+/* Accessibility settings. Outside the layers, so they win over the
+   components and utilities above. */
+/* Reduce Motion: nothing slides or fades, and nothing scrolls smoothly. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Increase Contrast: darker secondary labels, stronger separators and
+   fills, and a solid focus ring, as macOS draws them. */
+@media (prefers-contrast: more) {
+  :root {
+    --label: rgba(0, 0, 0, 1);
+    --label-2: rgba(0, 0, 0, 0.72);
+    --label-3: rgba(0, 0, 0, 0.55);
+    --label-4: rgba(0, 0, 0, 0.3);
+    --separator: rgba(0, 0, 0, 0.45);
+    --fill-1: rgba(0, 0, 0, 0.2);
+    --fill-2: rgba(0, 0, 0, 0.16);
+    --fill-3: rgba(0, 0, 0, 0.12);
+    --fill-4: rgba(0, 0, 0, 0.07);
+    --selection-inactive: rgba(0, 0, 0, 0.22);
+  }
+  .dark {
+    --label: rgba(255, 255, 255, 1);
+    --label-2: rgba(255, 255, 255, 0.78);
+    --label-3: rgba(255, 255, 255, 0.6);
+    --label-4: rgba(255, 255, 255, 0.35);
+    --separator: rgba(255, 255, 255, 0.45);
+    --fill-1: rgba(255, 255, 255, 0.22);
+    --fill-2: rgba(255, 255, 255, 0.18);
+    --fill-3: rgba(255, 255, 255, 0.14);
+    --fill-4: rgba(255, 255, 255, 0.08);
+    --selection-inactive: rgba(255, 255, 255, 0.24);
+  }
+  :focus-visible,
+  .text-field:focus-visible,
+  .search-field:focus-within {
+    outline-color: rgb(var(--accent)) !important;
+  }
+  /* Toolbar buttons and push buttons get an outline, so their shape shows. */
+  .tool-button,
+  .push-button,
+  .popup-button {
+    box-shadow: inset 0 0 0 1px var(--separator);
+  }
+  .border-r-hairline {
+    border-right-width: 1px;
+  }
+  .border-l-hairline {
+    border-left-width: 1px;
+  }
+  .border-b-hairline {
+    border-bottom-width: 1px;
+  }
+  .border-t-hairline {
+    border-top-width: 1px;
   }
 }

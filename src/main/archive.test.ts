@@ -4,21 +4,21 @@ import { entryInput, useArchiveFixture } from './archive-fixture'
 const fx = useArchiveFixture()
 
 describe('openArchive', () => {
-  it('creates an entry and reads it back by slug', () => {
-    fx.archive.entries.create(
-      entryInput({ excerpt: 'Morning on the ridge', brainstorm: 'ideas', categories: ['Travel', 'Notes'] })
+  it('creates an entry in a folder and reads it back by id', () => {
+    const travel = fx.archive.entries.createFolder('Travel')
+    const created = fx.archive.entries.create(
+      entryInput({ brainstorm: 'ideas', folderId: travel.id })
     )
 
-    const entry = fx.archive.entries.getBySlug('first-light')
+    const entry = fx.archive.entries.get(created.id)
 
     expect(entry).toMatchObject({
-      slug: 'first-light',
+      id: created.id,
       title: 'First light',
-      excerpt: 'Morning on the ridge',
       body: 'The sun came up over the ridge.',
       brainstorm: 'ideas',
-      categories: ['Notes', 'Travel'],
-      media: []
+      folderId: travel.id,
+      deletedAt: null
     })
   })
 })

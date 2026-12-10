@@ -1,237 +1,437 @@
-import { useEffect, useState } from 'react'
-import type { Category } from '../../../shared/types'
-import type { Route } from '@renderer/lib/route'
-import { todaysJournalLine } from '@renderer/lib/journalLine'
+import { useEffect, useRef, useState } from 'react'
+import type { Folder } from '../../../shared/types'
+import { sameSelection, type SidebarSelection } from '@renderer/lib/selection'
+import {
+  CalendarIcon,
+  DocsIcon,
+  FolderIcon,
+  LightbulbIcon,
+  PlusIcon,
+  SidebarLeftIcon,
+  TrashIcon
+} from '@renderer/components/icons'
+import { ENTRY_DRAG_TYPE, draggedEntryIds } from '@renderer/lib/drag'
 
-export function Sidebar({
-  categories,
-  route,
-  onSelectHome,
-  onSelectSettings,
-  onSelectCategory,
-  onCategoriesChanged
+// Folder drags carry this type, so other drags (entries, files) are ignored.
+const FOLDER_DRAG_TYPE = 'application/x-archive-folder'
+
+/** Where entries can be dropped: a folder (move) or Recently Deleted (trash). */
+export type EntryDropTarget = { kind: 'folder'; id: number } | { kind: 'trash' }
+
+function isEntryDrag(e: React.DragEvent): boolean {
+  return e.dataTransfer.types.includes(ENTRY_DRAG_TYPE)
+}
+
+interface DropTarget {
+  id: number
+  after: boolean
+}
+
+/** The new order after moving `draggedId` before or after the drop target. */
+function reorder(order: Folder[], draggedId: number, target: DropTarget): Folder[] | null {
+  if (draggedId === target.id) return null
+  const dragged = order.find((f) => f.id === draggedId)
+  if (!dragged) return null
+  const rest = order.filter((f) => f.id !== draggedId)
+  const targetIndex = rest.findIndex((f) => f.id === target.id)
+  if (targetIndex === -1) return null
+  rest.splice(targetIndex + (target.after ? 1 : 0), 0, dragged)
+  return rest.every((f, i) => f.id === order[i].id) ? null : rest
+}
+
+/** The DOM id of a sidebar item, to move the focus to it. */
+function rowId(selection: SidebarSelection): string {
+  return selection.kind === 'folder' ? `sidebar-folder-${selection.id}` : `sidebar-${selection.kind}`
+}
+
+// One sidebar item: an option of the sidebar's listbox. Only the selected
+// item is a tab stop (a roving tabindex); the arrow keys move between items.
+function SidebarRow({
+  id,
+  icon,
+  label,
+  count,
+  countNoun,
+  selected,
+  dropHighlight = false,
+  onSelect,
+  onContextMenu,
+  children
 }: {
-  categories: Category[]
-  route: Route
-  onSelectHome: () => void
-  onSelectSettings: () => void
-  onSelectCategory: (id: number | null) => void
-  onCategoriesChanged: () => void
+  id: string
+  icon: React.ReactNode
+  label: string
+  count?: number
+  /** What the count counts, for VoiceOver: one and several. */
+  countNoun?: [string, string]
+  selected: boolean
+  /** Entries are dragged over this row, and a drop here would take them. */
+  dropHighlight?: boolean
+  onSelect: () => void
+  onContextMenu?: (e: React.MouseEvent) => void
+  children?: React.ReactNode
 }): JSX.Element {
-  const [order, setOrder] = useState<Category[]>(categories)
-  const [draggedId, setDraggedId] = useState<number | null>(null)
-  const [dragOverId, setDragOverId] = useState<number | null>(null)
-  const [renamingId, setRenamingId] = useState<number | null>(null)
-  const [renameValue, setRenameValue] = useState('')
-  const [adding, setAdding] = useState(false)
-  const [newName, setNewName] = useState('')
+  const [one, several] = countNoun ?? ['entry', 'entries']
+  return (
+    <div
+      id={id}
+      role="option"
+      aria-selected={selected}
+      aria-label={count !== undefined ? `${label}, ${count} ${count === 1 ? one : several}` : label}
+      tabIndex={selected ? 0 : -1}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onSelect()
+        }
+      }}
+      onContextMenu={onContextMenu}
+      className={[
+        'flex h-7 w-full items-center gap-[7px] rounded-sm px-2 text-left',
+        dropHighlight ? 'bg-accent text-white' : selected ? 'bg-fill-1' : ''
+      ].join(' ')}
+    >
+      <span className={['flex w-4 shrink-0 justify-center', dropHighlight ? 'text-white' : 'text-accent'].join(' ')}>
+        {icon}
+      </span>
+      {children ?? <span className="min-w-0 flex-1 truncate">{label}</span>}
+      {count !== undefined && count > 0 && (
+        <span className={['shrink-0 pl-1 text-[12px] tabular-nums', dropHighlight ? 'text-white/80' : 'text-label-2'].join(' ')}>
+          {count}
+        </span>
+      )}
+    </div>
+  )
+}
 
-  useEffect(() => setOrder(categories), [categories])
+/** An inline text field in a sidebar row, for a new or renamed folder. */
+function FolderNameField({
+  initial,
+  onCommit,
+  onCancel
+}: {
+  initial: string
+  onCommit: (name: string) => void
+  onCancel: () => void
+}): JSX.Element {
+  const [value, setValue] = useState(initial)
+  const done = useRef(false)
 
-  const tabClass = (active: boolean, favorite = false): string =>
-    [
-      'w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition-colors',
-      active
-        ? 'bg-line-100 text-ink-800'
-        : favorite
-          ? 'text-ink-800 hover:bg-line-100'
-          : 'text-ink-500 hover:bg-line-100 hover:text-ink-800'
-    ].join(' ')
-
-  // Where `draggedId` would land if dropped on `targetId` — null if that
-  // wouldn't actually move anything (dragging onto itself, or onto the row
-  // immediately after it, which resolves to the same position once the
-  // dragged item is removed and reinserted).
-  function resolveDropIndex(targetId: number): number | null {
-    if (draggedId === null || draggedId === targetId) return null
-    const fromIndex = order.findIndex((c) => c.id === draggedId)
-    const toIndex = order.findIndex((c) => c.id === targetId)
-    if (fromIndex === -1 || toIndex === -1) return null
-
-    // Removing the dragged item shifts everything after it left by one, so when
-    // dragging downward the target's original index now points one slot past
-    // where the highlight (drawn at the target's top edge) should indicate.
-    const insertAt = fromIndex < toIndex ? toIndex - 1 : toIndex
-    return insertAt === fromIndex ? null : insertAt
-  }
-
-  function handleDrop(targetId: number): void {
-    setDragOverId(null)
-    const insertAt = resolveDropIndex(targetId)
-    if (insertAt === null) return
-
-    const fromIndex = order.findIndex((c) => c.id === draggedId)
-    const next = [...order]
-    const [moved] = next.splice(fromIndex, 1)
-    next.splice(insertAt, 0, moved)
-
-    setOrder(next)
-    setDraggedId(null)
-    window.api.categories.reorder(next.map((c) => c.id)).then(onCategoriesChanged)
-  }
-
-  function startRename(c: Category): void {
-    setRenamingId(c.id)
-    setRenameValue(c.name)
-  }
-
-  async function commitRename(): Promise<void> {
-    if (renamingId === null) return
-    const name = renameValue.trim()
-    if (name) await window.api.categories.rename(renamingId, name)
-    setRenamingId(null)
-    onCategoriesChanged()
-  }
-
-  async function remove(c: Category): Promise<void> {
-    const warning =
-      c.count > 0
-        ? `Delete "${c.name}"? ${c.count} ${c.count === 1 ? 'entry' : 'entries'} will lose this category (the entries themselves are kept).`
-        : `Delete "${c.name}"?`
-    if (!confirm(warning)) return
-    if (route.kind === 'category' && route.id === c.id) onSelectCategory(null)
-    await window.api.categories.delete(c.id)
-    onCategoriesChanged()
-  }
-
-  async function toggleFavorite(c: Category): Promise<void> {
-    await window.api.categories.setFavorite(c.id, !c.favorite)
-    onCategoriesChanged()
-  }
-
-  async function handleContextMenu(e: React.MouseEvent, c: Category): Promise<void> {
-    e.preventDefault()
-    const action = await window.api.categories.contextMenu()
-    if (action === 'rename') startRename(c)
-    else if (action === 'delete') remove(c)
-  }
-
-  async function commitAdd(): Promise<void> {
-    const name = newName.trim()
-    setAdding(false)
-    setNewName('')
-    if (!name) return
-    await window.api.categories.create(name)
-    onCategoriesChanged()
+  function finish(commit: boolean): void {
+    if (done.current) return
+    done.current = true
+    const name = value.trim()
+    if (commit && name) onCommit(name)
+    else onCancel()
   }
 
   return (
-    <aside className="w-52 shrink-0 border-r border-line-200/70 px-4 py-8 flex flex-col">
-      <button
-        onClick={onSelectHome}
-        className="font-serif font-medium text-lg text-left text-ink-800 hover:text-accent-600 transition-colors px-3 mb-1"
-      >
-        Archive
-      </button>
-      <p className="px-3 text-xs text-ink-400 mb-8">{todaysJournalLine()}</p>
-      <nav className="flex flex-col gap-1">
-        <button
-          onClick={() => onSelectCategory(null)}
-          className={tabClass(route.kind === 'category' && route.id === null)}
-        >
-          All
-        </button>
+    <div className="flex h-7 items-center gap-[7px] rounded-sm px-2">
+      <span className="flex w-4 shrink-0 justify-center text-accent">
+        <FolderIcon />
+      </span>
+      <input
+        autoFocus
+        value={value}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') finish(true)
+          if (e.key === 'Escape') finish(false)
+        }}
+        onBlur={() => finish(true)}
+        aria-label="Folder name"
+        className="-ml-1 h-[22px] min-w-0 flex-1 rounded-[4px] bg-content px-1 text-label shadow-[0_0_0_3px_rgb(var(--accent)/0.5)]"
+      />
+    </div>
+  )
+}
 
-        {order.map((c) => (
-          <div
-            key={c.id}
-            className={[
-              'group flex items-center border-t-2 transition-colors',
-              dragOverId === c.id ? 'border-accent-400' : 'border-transparent'
-            ].join(' ')}
-            onDragOver={(e) => {
-              e.preventDefault()
-              setDragOverId(resolveDropIndex(c.id) === null ? null : c.id)
-            }}
-            onDragLeave={() => setDragOverId((id) => (id === c.id ? null : id))}
-            onDrop={() => handleDrop(c.id)}
+export function Sidebar({
+  folders,
+  thoughtCount,
+  selection,
+  onSelect,
+  onFoldersChanged,
+  onToggleSidebar,
+  onDropEntries
+}: {
+  folders: Folder[]
+  thoughtCount: number
+  selection: SidebarSelection
+  onSelect: (selection: SidebarSelection) => void
+  onFoldersChanged: () => void
+  onToggleSidebar: () => void
+  /** Entries dragged from the list were dropped on a folder or Recently Deleted. */
+  onDropEntries: (ids: number[], target: EntryDropTarget) => void
+}): JSX.Element {
+  const [order, setOrder] = useState<Folder[]>(folders)
+  const [draggedId, setDraggedId] = useState<number | null>(null)
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
+  const [renamingId, setRenamingId] = useState<number | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [entryDrop, setEntryDrop] = useState<EntryDropTarget | null>(null)
+
+  useEffect(() => setOrder(folders), [folders])
+
+  const is = (s: SidebarSelection): boolean => sameSelection(selection, s)
+
+  // The items in sidebar order, for the arrow keys.
+  const itemOrder: SidebarSelection[] = [
+    { kind: 'today' },
+    { kind: 'all' },
+    { kind: 'thoughts' },
+    ...order.map((f) => ({ kind: 'folder' as const, id: f.id })),
+    { kind: 'trash' }
+  ]
+
+  // Up and Down select the item before or after, Home and End the first and
+  // last; the focus moves with the selection.
+  function handleKeyDown(e: React.KeyboardEvent): void {
+    if ((e.target as HTMLElement).tagName === 'INPUT') return
+    const index = itemOrder.findIndex((s) => sameSelection(s, selection))
+    let next: number
+    if (e.key === 'ArrowDown') next = Math.min(index + 1, itemOrder.length - 1)
+    else if (e.key === 'ArrowUp') next = Math.max(index - 1, 0)
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = itemOrder.length - 1
+    else return
+    e.preventDefault()
+    const target = itemOrder[next]
+    if (next !== index) onSelect(target)
+    document.getElementById(rowId(target))?.focus()
+  }
+
+  // Entry drags: a folder row or Recently Deleted highlights while entries
+  // are over it, and takes them on drop. All Entries, Today, and Thoughts
+  // take no entries.
+  function entryDragOver(e: React.DragEvent, target: EntryDropTarget): boolean {
+    if (!isEntryDrag(e)) return false
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    setEntryDrop(target)
+    return true
+  }
+
+  function entryDragLeave(e: React.DragEvent): void {
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) setEntryDrop(null)
+  }
+
+  function dropEntries(e: React.DragEvent, target: EntryDropTarget): boolean {
+    if (!isEntryDrag(e)) return false
+    e.preventDefault()
+    setEntryDrop(null)
+    const ids = draggedEntryIds(e.dataTransfer.getData(ENTRY_DRAG_TYPE))
+    if (ids.length > 0) onDropEntries(ids, target)
+    return true
+  }
+
+  const isEntryDrop = (target: EntryDropTarget): boolean =>
+    entryDrop !== null &&
+    entryDrop.kind === target.kind &&
+    (target.kind !== 'folder' || (entryDrop.kind === 'folder' && entryDrop.id === target.id))
+
+  function handleDragOver(e: React.DragEvent, folder: Folder): void {
+    if (entryDragOver(e, { kind: 'folder', id: folder.id })) return
+    if (!e.dataTransfer.types.includes(FOLDER_DRAG_TYPE) || draggedId === null) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    const rect = e.currentTarget.getBoundingClientRect()
+    const after = e.clientY > rect.top + rect.height / 2
+    const target = { id: folder.id, after }
+    setDropTarget(reorder(order, draggedId, target) ? target : null)
+  }
+
+  function handleDrop(e: React.DragEvent, folder: Folder): void {
+    if (dropEntries(e, { kind: 'folder', id: folder.id })) return
+    e.preventDefault()
+    const next = draggedId !== null && dropTarget ? reorder(order, draggedId, dropTarget) : null
+    setDraggedId(null)
+    setDropTarget(null)
+    if (!next) return
+    setOrder(next)
+    window.api.folders.reorder(next.map((f) => f.id)).then(onFoldersChanged)
+  }
+
+  async function rename(folder: Folder, name: string): Promise<void> {
+    setRenamingId(null)
+    if (name !== folder.name) await window.api.folders.rename(folder.id, name)
+    onFoldersChanged()
+  }
+
+  async function remove(folder: Folder): Promise<void> {
+    const confirmed = await window.api.confirm({
+      message: `Delete the folder “${folder.name}”?`,
+      detail:
+        folder.count > 0
+          ? `Its ${folder.count} ${folder.count === 1 ? 'entry stays' : 'entries stay'} in All Entries, with no folder.`
+          : undefined,
+      confirmLabel: 'Delete'
+    })
+    if (!confirmed) return
+    await window.api.folders.delete(folder.id)
+    if (is({ kind: 'folder', id: folder.id })) onSelect({ kind: 'all' })
+    onFoldersChanged()
+  }
+
+  async function showFolderMenu(e: React.MouseEvent, folder: Folder): Promise<void> {
+    e.preventDefault()
+    const choice = await window.api.popupMenu([
+      { id: 'rename', label: 'Rename' },
+      { type: 'separator' },
+      { id: 'delete', label: 'Delete' }
+    ])
+    if (choice === 'rename') setRenamingId(folder.id)
+    else if (choice === 'delete') void remove(folder)
+  }
+
+  async function add(name: string): Promise<void> {
+    setAdding(false)
+    const folder = await window.api.folders.create(name)
+    onFoldersChanged()
+    onSelect({ kind: 'folder', id: folder.id })
+  }
+
+  return (
+    <aside className="flex h-full w-[220px] shrink-0 flex-col border-r-hairline" aria-label="Sidebar">
+      {/* Clear of the traffic lights. */}
+      <div className="toolbar justify-end pr-2.5">
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          className="tool-button"
+          aria-label="Hide Sidebar"
+          title="Hide Sidebar"
+        >
+          <SidebarLeftIcon size={18} />
+        </button>
+      </div>
+
+      <nav
+        role="listbox"
+        aria-label="Library"
+        onKeyDown={handleKeyDown}
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-2.5"
+      >
+        <SidebarRow
+          id={rowId({ kind: 'today' })}
+          icon={<CalendarIcon />}
+          label="Today"
+          selected={is({ kind: 'today' })}
+          onSelect={() => onSelect({ kind: 'today' })}
+        />
+        <SidebarRow
+          id={rowId({ kind: 'all' })}
+          icon={<DocsIcon />}
+          label="All Entries"
+          selected={is({ kind: 'all' })}
+          onSelect={() => onSelect({ kind: 'all' })}
+        />
+        <SidebarRow
+          id={rowId({ kind: 'thoughts' })}
+          icon={<LightbulbIcon />}
+          label="Thoughts"
+          count={thoughtCount}
+          countNoun={['thought', 'thoughts']}
+          selected={is({ kind: 'thoughts' })}
+          onSelect={() => onSelect({ kind: 'thoughts' })}
+        />
+
+        <div className="group mt-3.5 flex h-6 items-center pl-2 pr-1" role="presentation">
+          <span id="sidebar-folders-heading" className="flex-1 text-[11px] font-semibold text-label-3">
+            Folders
+          </span>
+          <button
+            type="button"
+            onClick={() => setAdding(true)}
+            className="flex h-5 w-5 items-center justify-center rounded-[4px] text-label-2 hover:bg-fill-2 hover:text-label"
+            aria-label="New Folder"
+            title="New Folder"
           >
-            {renamingId === c.id ? (
-              <input
-                autoFocus
-                value={renameValue}
-                onChange={(e) => setRenameValue(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && commitRename()}
-                onBlur={commitRename}
-                className="flex-1 text-sm bg-transparent outline-none border-b border-line-300 px-3 py-2"
-              />
-            ) : (
-              <>
-                <button
-                  onClick={() => toggleFavorite(c)}
-                  className={[
-                    'shrink-0 px-1 transition-opacity',
-                    c.favorite
-                      ? 'text-accent-500'
-                      : 'text-ink-300 opacity-0 group-hover:opacity-100 hover:text-accent-400'
-                  ].join(' ')}
-                  aria-label={c.favorite ? 'Unfavorite category' : 'Favorite category'}
-                >
-                  {c.favorite ? '★' : '☆'}
-                </button>
-                <button
-                  onClick={() => onSelectCategory(c.id)}
-                  onContextMenu={(e) => handleContextMenu(e, c)}
-                  className={
-                    tabClass(route.kind === 'category' && route.id === c.id, c.favorite) + ' flex-1'
-                  }
-                >
-                  {c.name}
-                </button>
-              </>
-            )}
-            <span
-              draggable
-              onDragStart={() => setDraggedId(c.id)}
+            <PlusIcon size={13} />
+          </button>
+        </div>
+
+        <div
+          role="group"
+          aria-labelledby="sidebar-folders-heading"
+          onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDropTarget(null)}
+        >
+          {order.map((folder) => (
+            <div
+              key={folder.id}
+              // Only a drag handle: VoiceOver reads the option inside.
+              role="none"
+              draggable={renamingId !== folder.id}
+              onDragStart={(e) => {
+                e.dataTransfer.setData(FOLDER_DRAG_TYPE, String(folder.id))
+                e.dataTransfer.effectAllowed = 'move'
+                setDraggedId(folder.id)
+              }}
               onDragEnd={() => {
                 setDraggedId(null)
-                setDragOverId(null)
+                setDropTarget(null)
               }}
-              className="opacity-0 group-hover:opacity-100 transition-opacity text-ink-300 hover:text-ink-500 select-none cursor-grab active:cursor-grabbing px-1 shrink-0"
-              aria-hidden
+              onDragOver={(e) => handleDragOver(e, folder)}
+              onDragLeave={entryDragLeave}
+              onDrop={(e) => handleDrop(e, folder)}
+              className="relative"
             >
-              ⠿
-            </span>
-          </div>
-        ))}
-      </nav>
+              {dropTarget?.id === folder.id && (
+                <span
+                  aria-hidden
+                  className={[
+                    'pointer-events-none absolute left-2 right-0 h-[2px] rounded-full bg-accent',
+                    dropTarget.after ? '-bottom-px' : '-top-px'
+                  ].join(' ')}
+                />
+              )}
+              {renamingId === folder.id ? (
+                <FolderNameField
+                  initial={folder.name}
+                  onCommit={(name) => void rename(folder, name)}
+                  onCancel={() => setRenamingId(null)}
+                />
+              ) : (
+                <SidebarRow
+                  id={rowId({ kind: 'folder', id: folder.id })}
+                  icon={<FolderIcon />}
+                  label={folder.name}
+                  count={folder.count}
+                  selected={is({ kind: 'folder', id: folder.id })}
+                  dropHighlight={isEntryDrop({ kind: 'folder', id: folder.id })}
+                  onSelect={() => onSelect({ kind: 'folder', id: folder.id })}
+                  onContextMenu={(e) => void showFolderMenu(e, folder)}
+                />
+              )}
+            </div>
+          ))}
+          {adding && (
+            <FolderNameField
+              initial="New Folder"
+              onCommit={(name) => void add(name)}
+              onCancel={() => setAdding(false)}
+            />
+          )}
+        </div>
 
-      {adding ? (
-        <input
-          autoFocus
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') commitAdd()
-            if (e.key === 'Escape') {
-              setAdding(false)
-              setNewName('')
-            }
-          }}
-          onBlur={commitAdd}
-          placeholder="Category name…"
-          className="mt-3 mx-3 text-sm bg-transparent outline-none border-b border-line-300 py-1 placeholder:text-ink-300"
-        />
-      ) : (
-        <button
-          onClick={() => setAdding(true)}
-          className="mt-3 px-3 text-left text-sm text-ink-400 hover:text-accent-600 transition-colors"
+        <div
+          className="mt-auto pt-3.5"
+          onDragOver={(e) => selection.kind !== 'trash' && entryDragOver(e, { kind: 'trash' })}
+          onDragLeave={entryDragLeave}
+          onDrop={(e) => selection.kind !== 'trash' && dropEntries(e, { kind: 'trash' })}
         >
-          + New category
-        </button>
-      )}
-
-      <div className="flex-1" />
-
-      <button
-        onClick={onSelectSettings}
-        className={[
-          'px-3 text-left text-xs font-medium transition-colors',
-          route.kind === 'settings' ? 'text-accent-600' : 'text-ink-400 hover:text-accent-600'
-        ].join(' ')}
-      >
-        Settings
-      </button>
+          <SidebarRow
+            id={rowId({ kind: 'trash' })}
+            icon={<TrashIcon />}
+            label="Recently Deleted"
+            selected={is({ kind: 'trash' })}
+            dropHighlight={isEntryDrop({ kind: 'trash' })}
+            onSelect={() => onSelect({ kind: 'trash' })}
+          />
+        </div>
+      </nav>
     </aside>
   )
 }
