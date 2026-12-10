@@ -14,6 +14,7 @@ import type {
 import { previewLine } from '../shared/preview'
 import { foldCase, likeContains, searchableText } from '../shared/search-text'
 import { TRASH_KEEP_MS } from '../shared/trash'
+import { splitThought } from '../shared/thought'
 import { createHistory, sqlTime, type Clock } from './history'
 
 /** An entry's content: everything a revision captures. */
@@ -142,8 +143,20 @@ export interface EntryStore {
   reorderFolders(orderedIds: number[]): void
   /** Thoughts, newest first. */
   listThoughts(): Thought[]
+  /** Stores a thought, trimmed. Blank text is refused. */
   createThought(text: string): Thought
+  /** Replaces a thought's text, trimmed; its date stays. Blank text is refused. */
+  updateThought(id: number, text: string): Thought
+  /** Deletes thoughts for good, in one transaction, then frees media only they named. */
+  deleteThoughts(ids: number[]): void
   countThoughts(): number
+  /**
+   * Turns a thought into a new entry in a folder (null: no folder), in one
+   * transaction: the entry is created and the thought deleted, or nothing
+   * changes. The first line becomes the title, the rest the body (see
+   * splitThought). The text moves into the body, so its media stay named.
+   */
+  promoteThought(id: number, folderId: number | null): Entry
   /**
    * Today's journal entry: the newest entry, not trashed, whose journal_date
    * is the clock's local day. It is found by that date only, so a renamed or
@@ -494,11 +507,59 @@ export function createEntryStore(
       .all() as Thought[]
   }
 
-  function createThought(text: string): Thought {
-    const result = db.prepare(`INSERT INTO thought (text) VALUES (?)`).run(text)
-    return db
+  function getThought(id: number): Thought | null {
+    const row = db
       .prepare(`SELECT id, text, created_at AS createdAt FROM thought WHERE id = ?`)
-      .get(Number(result.lastInsertRowid)) as Thought
+      .get(id) as Thought | undefined
+    return row ?? null
+  }
+
+  function getExistingThought(id: number): Thought {
+    const thought = getThought(id)
+    if (!thought) throw new Error('Thought not found')
+    return thought
+  }
+
+  function thoughtText(text: string): string {
+    const trimmed = text.trim()
+    if (!trimmed) throw new Error('A thought needs text')
+    return trimmed
+  }
+
+  function createThought(text: string): Thought {
+    const result = db.prepare(`INSERT INTO thought (text) VALUES (?)`).run(thoughtText(text))
+    return getExistingThought(Number(result.lastInsertRowid))
+  }
+
+  function updateThought(id: number, text: string): Thought {
+    const trimmed = thoughtText(text)
+    getExistingThought(id)
+    db.prepare(`UPDATE thought SET text = ? WHERE id = ?`).run(trimmed, id)
+    // The edit may have removed the last reference to a media file.
+    sweepAfterCommit()
+    return getExistingThought(id)
+  }
+
+  function deleteThoughts(ids: number[]): void {
+    const remove = db.prepare(`DELETE FROM thought WHERE id = ?`)
+    db.transaction(() => ids.forEach((id) => remove.run(id)))()
+    sweepAfterCommit()
+  }
+
+  function promoteThought(id: number, folderId: number | null): Entry {
+    const entryId = db.transaction(() => {
+      const { title, body } = splitThought(getExistingThought(id).text)
+      const stamp = sqlTime(clock())
+      const result = db
+        .prepare(
+          `INSERT INTO entry (folder_id, title, body, brainstorm, created_at, updated_at)
+           VALUES (?, ?, ?, NULL, ?, ?)`
+        )
+        .run(folderId, title, body, stamp, stamp)
+      db.prepare(`DELETE FROM thought WHERE id = ?`).run(id)
+      return Number(result.lastInsertRowid)
+    })()
+    return getExisting(entryId)
   }
 
   function countThoughts(): number {
@@ -585,7 +646,10 @@ export function createEntryStore(
     reorderFolders,
     listThoughts,
     createThought,
+    updateThought,
+    deleteThoughts,
     countThoughts,
+    promoteThought,
     findToday,
     openToday,
     listJournal

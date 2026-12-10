@@ -71,6 +71,10 @@ const APP_KEYS: Record<string, string> = {
   f: 'menu:find',
   k: 'menu:quick-open'
 }
+// The same, with Shift held too.
+const APP_SHIFT_KEYS: Record<string, string> = {
+  n: 'menu:new-thought'
+}
 
 // Set once the renderers have saved for a quit; the quit then goes ahead.
 let readyToQuit = false
@@ -211,6 +215,11 @@ function buildMenu(): void {
           label: 'New Entry',
           accelerator: 'CmdOrCtrl+N',
           click: () => send('menu:new-entry')
+        },
+        {
+          label: 'New Thought',
+          accelerator: 'CmdOrCtrl+Shift+N',
+          click: () => send('menu:new-thought')
         },
         {
           label: 'Today',
@@ -366,11 +375,13 @@ app.whenReady().then(async () => {
   app.on('browser-window-created', (_, window) => {
     window.webContents.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown') return
-      // Find (Cmd+F) and Quick Open (Cmd+K) act on the app, not the focused
-      // field. The page sees a key before the menu does, so the editor could
-      // take it; this sends the menu command before the page sees the key.
-      const command = input.meta && !input.control && !input.alt && !input.shift
-      const appKey = command ? APP_KEYS[input.key.toLowerCase()] : undefined
+      // Find (Cmd+F), Quick Open (Cmd+K), and New Thought (Shift+Cmd+N) act
+      // on the app, not the focused field. The page sees a key before the
+      // menu does, so the editor could take it; this sends the menu command
+      // before the page sees the key.
+      const command = input.meta && !input.control && !input.alt
+      const keys = input.shift ? APP_SHIFT_KEYS : APP_KEYS
+      const appKey = command ? keys[input.key.toLowerCase()] : undefined
       if (appKey) {
         event.preventDefault()
         window.webContents.send(appKey)
@@ -508,6 +519,13 @@ app.whenReady().then(async () => {
   ipcMain.handle('thoughts:list', () => archive.entries.listThoughts())
   ipcMain.handle('thoughts:create', (_event, text: string) => archive.entries.createThought(text))
   ipcMain.handle('thoughts:count', () => archive.entries.countThoughts())
+  ipcMain.handle('thoughts:update', (_event, id: number, text: string) =>
+    archive.entries.updateThought(id, text)
+  )
+  ipcMain.handle('thoughts:delete', (_event, ids: number[]) => archive.entries.deleteThoughts(ids))
+  ipcMain.handle('thoughts:promote', (_event, id: number, folderId: number | null) =>
+    archive.entries.promoteThought(id, folderId)
+  )
   ipcMain.handle('media:import', (_event, sourcePath: string) => archive.media.import(sourcePath))
   // Pasted media with no file on disk (a copied screenshot): write the bytes
   // to a temporary file and import that, so the same path runs.

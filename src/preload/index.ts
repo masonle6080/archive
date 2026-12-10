@@ -32,7 +32,8 @@ const MENU_CHANNELS = [
   'menu:save',
   'menu:checkpoint',
   'menu:find',
-  'menu:quick-open'
+  'menu:quick-open',
+  'menu:new-thought'
 ] as const
 type MenuChannel = (typeof MENU_CHANNELS)[number]
 
@@ -92,7 +93,16 @@ const api = {
   },
   thoughts: {
     list: (): Promise<Thought[]> => ipcRenderer.invoke('thoughts:list'),
+    /** Stores a thought, trimmed; blank text is refused. */
     create: (text: string): Promise<Thought> => ipcRenderer.invoke('thoughts:create', text),
+    /** Replaces a thought's text, trimmed; blank text is refused. */
+    update: (id: number, text: string): Promise<Thought> =>
+      ipcRenderer.invoke('thoughts:update', id, text),
+    /** Deletes thoughts for good. */
+    delete: (ids: number[]): Promise<void> => ipcRenderer.invoke('thoughts:delete', ids),
+    /** A new entry from a thought (first line: title, rest: body); the thought is removed. */
+    promote: (id: number, folderId: number | null): Promise<Entry> =>
+      ipcRenderer.invoke('thoughts:promote', id, folderId),
     count: (): Promise<number> => ipcRenderer.invoke('thoughts:count')
   },
   media: {

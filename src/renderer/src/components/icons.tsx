@@ -156,3 +156,11 @@ export const ClearIcon = ({ size = 16, className }: IconProps): JSX.Element => (
     <path d="m5.6 5.6 4.8 4.8m0-4.8-4.8 4.8" stroke="rgb(var(--content))" strokeWidth={1.4} strokeLinecap="round" />
   </svg>
 )
+
+/** doc.badge.arrow.up (Promote to Entry) */
+export const PromoteIcon = (p: IconProps): JSX.Element => (
+  <Icon {...p}>
+    <path d="M9.5 1.8H4.3c-.8 0-1.5.7-1.5 1.5v9.4c0 .8.7 1.5 1.5 1.5h7.4c.8 0 1.5-.7 1.5-1.5V5.5L9.5 1.8Z" />
+    <path d="M8 12V7M5.8 9.2 8 7l2.2 2.2" />
+  </Icon>
+)

@@ -28,6 +28,7 @@ type MenuChannel =
   | 'menu:checkpoint'
   | 'menu:find'
   | 'menu:quick-open'
+  | 'menu:new-thought'
 
 interface Api {
   getVersion: () => Promise<string>
@@ -76,7 +77,14 @@ interface Api {
   }
   thoughts: {
     list: () => Promise<Thought[]>
+    /** Stores a thought, trimmed; blank text is refused. */
     create: (text: string) => Promise<Thought>
+    /** Replaces a thought's text, trimmed; blank text is refused. */
+    update: (id: number, text: string) => Promise<Thought>
+    /** Deletes thoughts for good. */
+    delete: (ids: number[]) => Promise<void>
+    /** A new entry from a thought (first line: title, rest: body); the thought is removed. */
+    promote: (id: number, folderId: number | null) => Promise<Entry>
     count: () => Promise<number>
   }
   media: {

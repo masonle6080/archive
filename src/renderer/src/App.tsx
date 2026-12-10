@@ -7,6 +7,8 @@ import { EditorPane } from '@renderer/components/EditorPane'
 import { Inspector } from '@renderer/components/Inspector'
 import { CheckpointSheet } from '@renderer/components/CheckpointSheet'
 import { QuickOpen } from '@renderer/components/QuickOpen'
+import { ThoughtSheet } from '@renderer/components/ThoughtSheet'
+import { ThoughtPane } from '@renderer/components/ThoughtPane'
 import { flushAll } from '@renderer/lib/flush'
 import { SidebarLeftIcon } from '@renderer/components/icons'
 import { followAppearance } from '@renderer/lib/appearance'
@@ -96,6 +98,12 @@ function TrashBanner({
 function App(): JSX.Element {
   const [folders, setFolders] = useState<Folder[]>([])
   const [thoughtCount, setThoughtCount] = useState(0)
+  // The thoughts the Thoughts view lists, with their full text.
+  const [thoughts, setThoughts] = useState<Thought[]>([])
+  // The New Thought sheet (Shift+Cmd+N), and the element that had the focus
+  // before it opened.
+  const [captureOpen, setCaptureOpen] = useState(false)
+  const focusBeforeCapture = useRef<Element | null>(null)
   const [selection, setSelection] = useState<SidebarSelection>({ kind: 'all' })
   const selectionRef = useRef(selection)
   selectionRef.current = selection
@@ -225,10 +233,12 @@ function App(): JSX.Element {
   useEffect(() => {
     if (!launched) return
     let current = true
+    let loadedThoughts: Thought[] | null = null
     const load = async (): Promise<ListItem[]> => {
       switch (selection.kind) {
         case 'thoughts':
-          return thoughtItems(await window.api.thoughts.list())
+          loadedThoughts = await window.api.thoughts.list()
+          return thoughtItems(loadedThoughts)
         case 'trash': {
           // Each row shows the days left before the purge deletes it.
           const now = new Date()
@@ -264,6 +274,7 @@ function App(): JSX.Element {
         if (index !== -1) next.splice(Math.min(index, next.length), 0, beforeItems[index])
       }
       lastLoadKey.current = loadKey
+      if (loadedThoughts) setThoughts(loadedThoughts)
       setItems(next)
       // Keep the selected rows that are still listed. When the open entry
       // left (deleted, moved, restored), open its neighbor; see reconcile.
@@ -369,22 +380,110 @@ function App(): JSX.Element {
     else void moveEntries(ids, target.id)
   }
 
+  // Thoughts. They have no Recently Deleted, so a delete asks first, in a
+  // native sheet. Pending edits are saved first.
+  async function deleteThoughts(ids: number[]): Promise<void> {
+    if (ids.length === 0) return
+    const confirmed = await window.api.confirm({
+      message: ids.length === 1 ? 'Delete this thought?' : `Delete ${ids.length} thoughts?`,
+      detail: 'You can’t undo this action.',
+      confirmLabel: 'Delete'
+    })
+    if (!confirmed) return
+    await flushAll()
+    await window.api.thoughts.delete(ids)
+    refresh()
+  }
+
+  // The folders a thought can be promoted to: No Folder (the default, so it
+  // comes first), then the folders in sidebar order.
+  function promoteItems(): PopupMenuItem[] {
+    return [
+      { id: 'promote:none', label: 'No Folder' },
+      ...(folders.length > 0 ? [{ type: 'separator' as const }] : []),
+      ...folders.map((f) => ({ id: `promote:${f.id}`, label: f.name }))
+    ]
+  }
+
+  // Promote: a new entry from the thought, in the chosen folder; the thought
+  // goes. The new entry opens in its folder, or in All Entries.
+  async function promoteThought(id: number, choice: string | null): Promise<void> {
+    if (!choice?.startsWith('promote:')) return
+    const folderId = choice === 'promote:none' ? null : Number(choice.slice('promote:'.length))
+    await flushAll()
+    const entry = await window.api.thoughts.promote(id, folderId)
+    setQuery('')
+    setItems(null)
+    setSelection(folderId === null ? { kind: 'all' } : { kind: 'folder', id: folderId })
+    setListSel(selectOne(entry.id))
+    refresh()
+  }
+
+  // The Promote button: a native menu of folders at the mouse.
+  async function promoteWithMenu(id: number): Promise<void> {
+    const choice = await window.api.popupMenu([
+      { id: 'promote:title', label: 'Promote to Entry In', enabled: false },
+      ...promoteItems()
+    ])
+    await promoteThought(id, choice)
+  }
+
+  // File → New Thought (Shift+Cmd+N), also with the editor focused, in
+  // Focus mode, and over Quick Open or another sheet. The sheet changes
+  // nothing under it.
+  const openCapture = useCallback(() => {
+    setCaptureOpen((open) => {
+      if (!open) focusBeforeCapture.current = document.activeElement
+      return true
+    })
+  }, [])
+  useEffect(() => window.api.onMenu('menu:new-thought', openCapture), [openCapture])
+
+  // The focus goes back to where it was, e.g. the editor, with its selection.
+  function closeCapture(): void {
+    setCaptureOpen(false)
+    const previous = focusBeforeCapture.current
+    focusBeforeCapture.current = null
+    if (previous instanceof HTMLElement && previous.isConnected) previous.focus()
+  }
+
+  // Only the count (and the Thoughts list, when it shows) reloads: the open
+  // entry and its unsaved edits are left alone.
+  async function saveCapture(text: string): Promise<void> {
+    await window.api.thoughts.create(text)
+    setThoughtCount(await window.api.thoughts.count())
+    if (selectionRef.current.kind === 'thoughts') refresh()
+    closeCapture()
+  }
+
   // Delete or Cmd+Delete in the focused list: Delete in the entry lists,
-  // Delete Now (with the sheet) in Recently Deleted.
+  // Delete Now (with the sheet) in Recently Deleted, Delete (with the
+  // sheet) in Thoughts.
   function deleteKey(): void {
     const ids = selectedInOrder()
     if (selection.kind === 'trash') void deleteNow(ids)
-    else if (selection.kind !== 'thoughts') void trashEntries(ids)
+    else if (selection.kind === 'thoughts') void deleteThoughts(ids)
+    else void trashEntries(ids)
   }
 
   // The native context menu acts on the selection when the row is part of
   // it, and otherwise on the row alone (which becomes the selection).
   async function showEntryMenu(item: ListItem, e: React.MouseEvent): Promise<void> {
     e.preventDefault()
-    if (selection.kind === 'thoughts') return
     const inSelection = listSel.ids.includes(item.id)
     const ids = inSelection ? selectedInOrder() : [item.id]
     if (!inSelection) setListSel(selectOne(item.id))
+
+    if (selection.kind === 'thoughts') {
+      const choice = await window.api.popupMenu([
+        { type: 'submenu', label: 'Promote to Entry In', items: promoteItems(), enabled: ids.length === 1 },
+        { type: 'separator' },
+        { id: 'delete', label: 'Delete…' }
+      ])
+      if (choice === 'delete') await deleteThoughts(ids)
+      else await promoteThought(item.id, choice)
+      return
+    }
 
     if (selection.kind === 'trash') {
       const choice = await window.api.popupMenu([
@@ -522,7 +621,16 @@ function App(): JSX.Element {
           grouped={canSort ? sort !== 'title' : true}
           sort={canSort ? sort : undefined}
           onSortChange={changeSort}
-          onNewEntry={selection.kind === 'trash' || selection.kind === 'thoughts' ? undefined : () => void newEntry()}
+          onNewEntry={
+            selection.kind === 'thoughts'
+              ? openCapture
+              : selection.kind === 'trash'
+                ? undefined
+                : () => void newEntry()
+          }
+          newLabel={selection.kind === 'thoughts' ? 'New Thought' : undefined}
+          newShortcut={selection.kind === 'thoughts' ? '⇧⌘N' : undefined}
+          noun={selection.kind === 'thoughts' ? ['thought', 'thoughts'] : undefined}
           selection={listSel}
           onSelectionChange={setListSel}
           onDeleteKey={deleteKey}
@@ -567,19 +675,29 @@ function App(): JSX.Element {
           }
         />
       )}
-      <EditorPane
-        entryId={openEntryId}
-        refreshToken={refreshToken}
-        onSaved={refresh}
-        insetForTrafficLights={focusMode}
-        inspectorOpen={!!inspectorOpen && !focusMode}
-        onToggleInspector={focusMode ? undefined : toggleInspector}
-        onCreateCheckpoint={openCheckpointSheet}
-        onSearch={focusSearch}
-        previewRevisionId={previewRevisionId}
-        onEndPreview={() => setPreviewRevisionId(null)}
-      />
-      {inspectorOpen && !focusMode && (
+      {selection.kind === 'thoughts' ? (
+        <ThoughtPane
+          thought={thoughts.find((t) => t.id === selectedId) ?? null}
+          insetForTrafficLights={focusMode}
+          onSaved={refresh}
+          onPromote={(t) => void promoteWithMenu(t.id)}
+          onDelete={(t) => void deleteThoughts([t.id])}
+        />
+      ) : (
+        <EditorPane
+          entryId={openEntryId}
+          refreshToken={refreshToken}
+          onSaved={refresh}
+          insetForTrafficLights={focusMode}
+          inspectorOpen={!!inspectorOpen && !focusMode}
+          onToggleInspector={focusMode ? undefined : toggleInspector}
+          onCreateCheckpoint={openCheckpointSheet}
+          onSearch={focusSearch}
+          previewRevisionId={previewRevisionId}
+          onEndPreview={() => setPreviewRevisionId(null)}
+        />
+      )}
+      {inspectorOpen && !focusMode && selection.kind !== 'thoughts' && (
         <Inspector
           entryId={openEntryId}
           folders={folders}
@@ -595,6 +713,7 @@ function App(): JSX.Element {
       {checkpointOpen && (
         <CheckpointSheet onCreate={createCheckpoint} onCancel={() => setCheckpointOpen(false)} />
       )}
+      {captureOpen && <ThoughtSheet onSave={saveCapture} onCancel={closeCapture} />}
     </div>
   )
 }

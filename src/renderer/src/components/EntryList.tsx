@@ -138,6 +138,9 @@ export function EntryList({
   sort,
   onSortChange,
   onNewEntry,
+  newLabel = 'New Entry',
+  newShortcut = '⌘N',
+  noun = ['entry', 'entries'],
   selection,
   onSelectionChange,
   onDeleteKey,
@@ -156,8 +159,13 @@ export function EntryList({
   /** The sort, or undefined when this list cannot be sorted. */
   sort?: EntrySort
   onSortChange?: (sort: EntrySort) => void
-  /** Shows the New Entry button when given. */
+  /** Shows the New button when given. */
   onNewEntry?: () => void
+  /** The New button's name and shortcut; New Entry (⌘N) by default. */
+  newLabel?: string
+  newShortcut?: string
+  /** What the rows are, for the count under the title: one and several. */
+  noun?: [string, string]
   /** The selected rows; the primary one is open in the editor. */
   selection: ListSelection
   onSelectionChange: (selection: ListSelection) => void
@@ -302,7 +310,7 @@ export function EntryList({
           <h1 className="truncate text-[13px] font-bold leading-4">{title}</h1>
           {items && (
             <p className="truncate text-[11px] leading-[14px] text-label-2">
-              {items.length} {filtering ? (items.length === 1 ? 'result' : 'results') : items.length === 1 ? 'entry' : 'entries'}
+              {items.length} {filtering ? (items.length === 1 ? 'result' : 'results') : items.length === 1 ? noun[0] : noun[1]}
             </p>
           )}
         </div>
@@ -322,8 +330,8 @@ export function EntryList({
             type="button"
             onClick={onNewEntry}
             className="tool-button"
-            aria-label="New Entry"
-            title="New Entry (⌘N)"
+            aria-label={newLabel}
+            title={`${newLabel} (${newShortcut})`}
           >
             <ComposeIcon size={18} />
           </button>
