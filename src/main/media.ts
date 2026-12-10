@@ -1,14 +1,18 @@
 import { randomUUID } from 'crypto'
-import { execFileSync } from 'child_process'
+import { execFile, execFileSync } from 'child_process'
 import {
   closeSync,
   copyFileSync,
+  existsSync,
+  mkdirSync,
   openSync,
+  readFileSync,
   readSync,
   readdirSync,
   renameSync,
   rmSync,
-  statSync
+  statSync,
+  writeFileSync
 } from 'fs'
 import { extname, join, resolve, sep } from 'path'
 import type Database from 'better-sqlite3'
@@ -27,6 +31,27 @@ export interface MediaLibrary {
    * database transaction: a file delete cannot be rolled back.
    */
   sweep(): void
+  /**
+   * The strip thumbnail of a media file: a JPEG 256px on the long side (a
+   * frame at about 1s for a video), and a video's length in seconds. Made
+   * with ffmpeg on the first call and cached in `.thumbs/`; null when there
+   * is no such media file, no ffmpeg, or ffmpeg cannot read it.
+   */
+  thumbnail(fileName: string): Promise<MediaThumbnail | null>
+  /**
+   * Answers a request for a thumbnail. Without one, an image is served
+   * whole (the strip scales it) and a video is a 404.
+   */
+  serveThumbnail(fileName: string): Promise<Response>
+  /** The path of a media file in the folder, or null when there is none. */
+  filePath(fileName: string): string | null
+}
+
+export interface MediaThumbnail {
+  /** The cached JPEG. */
+  path: string
+  /** A video's length in seconds; null for an image, or when unknown. */
+  duration: number | null
 }
 
 const MEDIA_TYPES: Record<string, { type: MediaType; mime: string }> = {
@@ -48,6 +73,31 @@ const MEDIA_TYPES: Record<string, { type: MediaType; mime: string }> = {
 // body ends (see media-server.ts for why media is not served over a custom
 // scheme). Reads are bounded and synchronous: no live stream to cancel.
 const MEDIA_CHUNK_SIZE = 8 * 1024 * 1024
+
+// The thumbnail cache: `.thumbs/<file>.jpg`, and `.thumbs/<file>.json` with a
+// video's length. A dot folder, so the sweep and the server never take it
+// for media. It is derived: delete it any time and it is made again.
+const THUMBS_DIR = '.thumbs'
+const THUMB_SIZE = 256
+// ffmpeg runs at most this many at once, so a strip of 21 photos does not
+// start 21 processes.
+const THUMB_JOBS = 3
+
+/** `Duration: 00:01:02.50` in ffmpeg's log, in seconds. */
+function parseDuration(log: string): number | null {
+  const match = /Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(log)
+  return match ? Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) : null
+}
+
+/** Runs ffmpeg and resolves to its log (stderr); rejects when it fails. */
+function runFfmpeg(ffmpegPath: string, args: string[]): Promise<string> {
+  return new Promise((resolvePromise, reject) => {
+    execFile(ffmpegPath, args, { maxBuffer: 4 * 1024 * 1024 }, (error, _stdout, stderr) => {
+      if (error) reject(Object.assign(error, { log: stderr }))
+      else resolvePromise(stderr)
+    })
+  })
+}
 
 export function createMediaLibrary(
   db: Database.Database,
@@ -108,6 +158,8 @@ export function createMediaLibrary(
     if (filePath !== root && !filePath.startsWith(root + sep)) {
       return new Response('Forbidden', { status: 403 })
     }
+    // Dotfiles and folders (such as the thumbnail cache) are not media.
+    if (!mediaPath(fileName)) return new Response('Not found', { status: 404 })
 
     let stat: ReturnType<typeof statSync>
     try {
@@ -166,6 +218,113 @@ export function createMediaLibrary(
     return new Response(buffer, { status: partial ? 206 : 200, headers })
   }
 
+  /** The path of a media file directly in the folder, or null. */
+  function mediaPath(fileName: string): string | null {
+    if (!fileName || fileName.startsWith('.') || /[/\\]/.test(fileName)) return null
+    if (!MEDIA_TYPES[extname(fileName).toLowerCase()]) return null
+    const path = join(mediaDir, fileName)
+    try {
+      return statSync(path).isFile() ? path : null
+    } catch {
+      return null
+    }
+  }
+
+  const thumbsDir = join(mediaDir, THUMBS_DIR)
+  const pending = new Map<string, Promise<MediaThumbnail | null>>()
+  let running = 0
+  const queue: Array<() => void> = []
+
+  async function limited<T>(job: () => Promise<T>): Promise<T> {
+    if (running >= THUMB_JOBS) await new Promise<void>((go) => queue.push(go))
+    running++
+    try {
+      return await job()
+    } finally {
+      running--
+      queue.shift()?.()
+    }
+  }
+
+  function cachedThumbnail(fileName: string, type: MediaType): MediaThumbnail | null {
+    const path = join(thumbsDir, `${fileName}.jpg`)
+    if (!existsSync(path)) return null
+    if (type === 'image') return { path, duration: null }
+    try {
+      const { duration } = JSON.parse(readFileSync(join(thumbsDir, `${fileName}.json`), 'utf8'))
+      return { path, duration: typeof duration === 'number' ? duration : null }
+    } catch {
+      return null
+    }
+  }
+
+  async function makeThumbnail(fileName: string, source: string, type: MediaType): Promise<MediaThumbnail | null> {
+    mkdirSync(thumbsDir, { recursive: true })
+    const path = join(thumbsDir, `${fileName}.jpg`)
+    const temp = join(thumbsDir, `${fileName}.jpg.tmp.jpg`)
+    // Fit in 256×256, never larger than the original.
+    const scale = `scale='min(${THUMB_SIZE},iw)':'min(${THUMB_SIZE},ih)':force_original_aspect_ratio=decrease`
+    const still = (seek: string[]): Promise<string> =>
+      runFfmpeg(ffmpegPath!, ['-hide_banner', '-y', ...seek, '-i', source, '-frames:v', '1', '-vf', scale, '-q:v', '4', temp])
+    try {
+      let duration: number | null = null
+      if (type === 'video') {
+        // A frame at 1s; a shorter video has none there, so take the first.
+        let log: string
+        try {
+          log = await still(['-ss', '1'])
+        } catch (error) {
+          log = (error as { log?: string }).log ?? ''
+        }
+        duration = parseDuration(log)
+        if (!existsSync(temp) || statSync(temp).size === 0) await still([])
+        writeFileSync(join(thumbsDir, `${fileName}.json`), JSON.stringify({ duration }))
+      } else {
+        await still([])
+      }
+      if (!existsSync(temp) || statSync(temp).size === 0) throw new Error('ffmpeg wrote no frame')
+      renameSync(temp, path)
+      return { path, duration }
+    } catch (error) {
+      rmSync(temp, { force: true })
+      console.error(`[media] no thumbnail for ${fileName}:`, (error as Error).message.split('\n')[0])
+      return null
+    }
+  }
+
+  function thumbnail(fileName: string): Promise<MediaThumbnail | null> {
+    const source = mediaPath(fileName)
+    if (!source || !ffmpegPath) return Promise.resolve(null)
+    const type = MEDIA_TYPES[extname(fileName).toLowerCase()].type
+    const cached = cachedThumbnail(fileName, type)
+    if (cached) return Promise.resolve(cached)
+    let job = pending.get(fileName)
+    if (!job) {
+      job = limited(() => makeThumbnail(fileName, source, type)).finally(() => pending.delete(fileName))
+      pending.set(fileName, job)
+    }
+    return job
+  }
+
+  async function serveThumbnail(fileName: string): Promise<Response> {
+    const thumb = await thumbnail(fileName)
+    if (!thumb) {
+      const type = MEDIA_TYPES[extname(fileName).toLowerCase()]?.type
+      if (type === 'image') return serve(new Request(`media://${encodeURIComponent(fileName)}`))
+      return new Response('Not found', { status: 404 })
+    }
+    const body = readFileSync(thumb.path)
+    return new Response(body, {
+      status: 200,
+      headers: {
+        'Content-Type': 'image/jpeg',
+        'Content-Length': String(body.length),
+        // The name of a media file never changes what it holds.
+        'Cache-Control': 'private, max-age=31536000, immutable'
+      }
+    })
+  }
+
   // A file is referenced when an entry body (trashed entries too), a revision
   // body, or a thought names it. The test is a plain substring match on the
   // file name, so a file is kept whatever syntax names it.
@@ -192,7 +351,22 @@ export function createMediaLibrary(
       if (referenced.includes(name)) continue
       rmSync(join(mediaDir, name), { force: true })
     }
+    sweepThumbnails()
   }
 
-  return { import: importMedia, serve, sweep }
+  // A cached file goes when its source is gone: `<file>.jpg`, `<file>.json`,
+  // and a half-written `<file>.jpg.tmp.jpg`. A thumbnail being made now is
+  // left alone.
+  function sweepThumbnails(): void {
+    if (!existsSync(thumbsDir)) return
+    for (const dirent of readdirSync(thumbsDir, { withFileTypes: true })) {
+      if (!dirent.isFile()) continue
+      const source = dirent.name.replace(/(\.jpg\.tmp)?\.(jpg|json)$/, '')
+      if (source === dirent.name || pending.has(source)) continue
+      if (existsSync(join(mediaDir, source))) continue
+      rmSync(join(thumbsDir, dirent.name), { force: true })
+    }
+  }
+
+  return { import: importMedia, serve, sweep, thumbnail, serveThumbnail, filePath: mediaPath }
 }

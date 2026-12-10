@@ -7,7 +7,9 @@ import { NodeSelection } from '@tiptap/pm/state'
 import type { Entry } from '../../../shared/types'
 import { contentExtensions } from '@renderer/editor/schema'
 import { markdownSchema, parseMarkdown } from '@renderer/editor/markdown'
-import { ImageView, VideoView, dropPosition, insertFiles, mediaFiles } from '@renderer/editor/media-views'
+import { ImageView, VideoView, importFiles, importPaths, mediaFiles } from '@renderer/editor/media-views'
+import { splitBody, type StripItem } from '@renderer/editor/strip'
+import { MediaStrip, STRIP_DRAG_TYPE } from '@renderer/components/MediaStrip'
 import { INLINE_STYLES, LINK_SHORTCUT, normalizeHref } from '@renderer/editor/format'
 import { useEntrySave, type SaveStatus } from '@renderer/editor/use-entry-save'
 import { LinkIcon } from '@renderer/components/icons'
@@ -15,8 +17,11 @@ import { LinkIcon } from '@renderer/components/icons'
 /** Opens the link field for the selection, or for the link at the cursor. */
 export type OpenLinkEditor = () => void
 
-// One entry's title and body. The parent keys this by entry id, so the
-// editor loads an entry once and a list refresh never resets the text.
+// One entry's title, media strip, and text. The parent keys this by entry
+// id, so the editor loads an entry once and a list refresh never resets the
+// text. The body's images and videos go to the strip (see editor/strip.ts);
+// the text editor holds the rest. A file dropped or pasted anywhere on the
+// entry is imported and added at the end of the strip.
 export function EntryEditor({
   entry,
   onSaved,
@@ -40,6 +45,17 @@ export function EntryEditor({
   const [linkDraft, setLinkDraft] = useState<string | null>(null)
   const openLinkRef = useRef<OpenLinkEditor>(() => {})
   const editable = !entry.deletedAt
+  // Split once, on load.
+  const [loaded] = useState(() => splitBody(entry.body))
+  const [media, setMedia] = useState<readonly StripItem[]>(loaded.media)
+  const mediaRef = useRef(loaded.media as readonly StripItem[])
+  const mounted = useRef(true)
+  useEffect(
+    () => () => {
+      mounted.current = false
+    },
+    []
+  )
 
   // Shift+Cmd+K opens the link field (Cmd+K is Quick Open).
   const linkShortcut = useMemo(
@@ -64,28 +80,11 @@ export function EntryEditor({
       Placeholder.configure({ placeholder: 'Start writing…' }),
       linkShortcut
     ],
-    content: parseMarkdown(entry.body, markdownSchema).toJSON(),
+    content: parseMarkdown(loaded.text, markdownSchema).toJSON(),
     editable,
     shouldRerenderOnTransaction: false,
     editorProps: {
       attributes: { class: 'entry-body entry-text', 'aria-label': 'Body', spellcheck: 'true' },
-      handleDrop: (view, event, _slice, moved) => {
-        if (moved) return false
-        const files = mediaFiles(event.dataTransfer?.files)
-        const ed = editorRef.current
-        if (!files.length || !ed) return false
-        event.preventDefault()
-        void insertFiles(ed, files, dropPosition(view, event) ?? view.state.selection.to)
-        return true
-      },
-      handlePaste: (view, event) => {
-        const files = mediaFiles(event.clipboardData?.files)
-        const ed = editorRef.current
-        if (!files.length || !ed) return false
-        event.preventDefault()
-        void insertFiles(ed, files, view.state.selection.from)
-        return true
-      },
       // Cmd-click opens a link in the browser; a plain click places the caret.
       handleClick: (_view, _pos, event) => {
         if (!event.metaKey) return false
@@ -97,9 +96,9 @@ export function EntryEditor({
     },
     onCreate: ({ editor: ed }) => {
       editorRef.current = ed
-      save.setBaseline(entry.title, ed.state.doc)
+      save.setBaseline(entry.title, mediaRef.current, ed.state.doc)
     },
-    onUpdate: ({ editor: ed }) => save.change(titleRef.current, ed.state.doc)
+    onUpdate: ({ editor: ed }) => save.change(titleRef.current, mediaRef.current, ed.state.doc)
   })
 
   useEffect(() => {
@@ -144,7 +143,65 @@ export function EntryEditor({
     const next = value.replace(/\n/g, ' ')
     setTitle(next)
     titleRef.current = next
-    if (editor) save.change(next, editor.state.doc)
+    if (editor) save.change(next, mediaRef.current, editor.state.doc)
+  }
+
+  const changeMedia = useCallback(
+    (next: readonly StripItem[]) => {
+      const ed = editorRef.current
+      if (!mounted.current || !ed) return
+      mediaRef.current = next
+      setMedia(next)
+      save.change(titleRef.current, next, ed.state.doc)
+    },
+    [save]
+  )
+
+  // Imports finish after the drop; each lands at the end of the strip as it
+  // is then. An entry closed meanwhile keeps nothing (the sweep frees it).
+  const appendMedia = useCallback(
+    (items: StripItem[]) => {
+      if (items.length) changeMedia([...mediaRef.current, ...items])
+    },
+    [changeMedia]
+  )
+
+  const addFromPanel = useCallback(async () => {
+    const paths = await window.api.media.choose()
+    appendMedia(await importPaths(paths))
+  }, [appendMedia])
+
+  // Drop or paste of image and video files anywhere on the entry: title,
+  // strip, or text. Capture, so the text editor never inserts them itself.
+  // A thumbnail dragged out of the strip drops nowhere.
+  function onDragOverCapture(event: React.DragEvent): void {
+    if (!editable) return
+    const types = event.dataTransfer.types
+    if (types.includes('Files')) {
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'copy'
+    }
+  }
+  function onDropCapture(event: React.DragEvent): void {
+    const types = event.dataTransfer.types
+    if (types.includes(STRIP_DRAG_TYPE)) {
+      if ((event.target as HTMLElement).closest('.media-strip')) return
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    const files = mediaFiles(event.dataTransfer.files)
+    if (!files.length || !editable) return
+    event.preventDefault()
+    event.stopPropagation()
+    void importFiles(files).then(appendMedia)
+  }
+  function onPasteCapture(event: React.ClipboardEvent): void {
+    const files = mediaFiles(event.clipboardData.files)
+    if (!files.length || !editable) return
+    event.preventDefault()
+    event.stopPropagation()
+    void importFiles(files).then(appendMedia)
   }
 
   const openLinkEditor = useCallback(() => {
@@ -183,7 +240,7 @@ export function EntryEditor({
   }
 
   return (
-    <>
+    <div className="pb-[40vh]" onDragOverCapture={onDragOverCapture} onDropCapture={onDropCapture} onPasteCapture={onPasteCapture}>
       <textarea
         ref={titleField}
         value={title}
@@ -201,6 +258,7 @@ export function EntryEditor({
         }}
         className="entry-title entry-text block w-full resize-none overflow-hidden bg-transparent text-label placeholder:text-label-3"
       />
+      <MediaStrip items={media} editable={editable} onChange={changeMedia} onAdd={() => void addFromPanel()} />
       <EditorContent editor={editor} className="mt-3" />
       {editor && (
         <SelectionToolbar
@@ -214,7 +272,7 @@ export function EntryEditor({
           }}
         />
       )}
-    </>
+    </div>
   )
 }
 

@@ -197,6 +197,146 @@
     width: 100%;
     max-height: 70vh;
   }
+  /* The media strip: one row of square thumbnails between the title and
+     the text, scrolling sideways. */
+  .media-strip {
+    @apply mt-3 flex gap-1.5 overflow-x-auto pb-1;
+    /* Room for the focus ring and the drop marker. */
+    padding: 3px;
+    margin-left: -3px;
+    margin-right: -3px;
+  }
+  .media-tile {
+    @apply relative flex-none overflow-hidden rounded-md bg-fill-3;
+    width: 96px;
+    height: 96px;
+  }
+  .media-tile img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .media-tile:focus-visible,
+  .media-tile[aria-selected='true']:focus {
+    outline: 3px solid rgb(var(--accent) / 0.6);
+    outline-offset: -1px;
+    border-radius: 8px;
+  }
+  .media-tile::after {
+    /* A hairline edge, so light photos keep their shape on white. */
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 0.5px var(--separator);
+    pointer-events: none;
+  }
+  .media-strip .is-drop-before,
+  .media-strip .is-drop-after {
+    overflow: visible;
+  }
+  .media-strip .is-drop-before::before,
+  .media-strip .is-drop-after::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    border-radius: 2px;
+    @apply bg-accent;
+    z-index: 1;
+  }
+  .media-strip .is-drop-before::before {
+    left: -4.5px;
+  }
+  .media-strip .is-drop-after::before {
+    right: -4.5px;
+  }
+  .media-placeholder {
+    @apply flex h-full w-full items-center justify-center text-label-3;
+  }
+  .media-badge {
+    @apply absolute bottom-1 left-1 flex items-center gap-[3px] rounded-[4px] px-1 text-[11px] font-medium tabular-nums text-white;
+    height: 17px;
+    background: rgba(0, 0, 0, 0.55);
+  }
+  .media-add {
+    @apply flex items-center justify-center text-label-2;
+  }
+  .media-add:hover {
+    @apply bg-fill-2 text-label;
+  }
+
+  /* The viewer: one item over a dark backdrop, the full window. */
+  .media-viewer {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    background: #0c0c0c;
+    color: rgba(255, 255, 255, 0.85);
+    -webkit-app-region: no-drag;
+    animation: viewer-in 0.15s ease-out;
+  }
+  @keyframes viewer-in {
+    from {
+      opacity: 0;
+    }
+  }
+  .media-viewer-bar {
+    @apply relative flex flex-none items-center justify-center text-[13px];
+    height: 52px;
+    color: rgba(255, 255, 255, 0.7);
+  }
+  .media-viewer-stage {
+    @apply flex min-h-0 flex-1 items-center justify-center;
+    padding: 0 64px;
+  }
+  .media-viewer-stage img,
+  .media-viewer-stage video {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+  .media-viewer-stage video {
+    background: black;
+  }
+  .media-viewer-stage video:focus-visible,
+  .media-viewer:focus-visible {
+    outline: none;
+  }
+  .media-viewer-caption {
+    @apply mx-auto flex-none px-6 text-center text-[13px];
+    min-height: 52px;
+    max-width: 680px;
+    padding-top: 14px;
+    padding-bottom: 14px;
+  }
+  .media-viewer-button {
+    @apply flex h-8 w-8 items-center justify-center rounded-full;
+    color: rgba(255, 255, 255, 0.8);
+  }
+  .media-viewer-button:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .media-viewer-button:disabled {
+    opacity: 0.25;
+  }
+  .media-viewer-previous,
+  .media-viewer-next {
+    position: absolute;
+    top: 50%;
+    margin-top: -16px;
+  }
+  .media-viewer-previous {
+    left: 16px;
+  }
+  .media-viewer-next {
+    right: 16px;
+  }
+
   .entry-body blockquote {
     @apply border-l-2 pl-4 text-label-2;
     border-color: var(--separator);

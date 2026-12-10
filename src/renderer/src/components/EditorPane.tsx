@@ -242,7 +242,8 @@ export function EditorPane({
         {shown ? (
           // The editor stays mounted while a snapshot shows, so the editing
           // session goes on and nothing pending is lost.
-          <article className="mx-auto max-w-[760px] px-10 pb-[40vh] pt-3" hidden={previewing}>
+          // Its bottom space belongs to the editor, so a drop there counts.
+          <article className="mx-auto max-w-[760px] px-10 pt-3" hidden={previewing}>
             <p className="mb-5 text-center text-[12px] text-label-3">
               {formatLongDate(parseDbDate(shown.updatedAt))}
             </p>

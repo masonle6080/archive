@@ -186,3 +186,40 @@ export const ExitFocusIcon = (p: IconProps): JSX.Element => (
     <path d="M7 3v4H3M7 7 2.5 2.5M9 13V9h4M9 9l4.5 4.5" />
   </Icon>
 )
+
+/** chevron.left */
+export const ChevronLeftIcon = (p: IconProps): JSX.Element => (
+  <Icon {...p}>
+    <path d="m10 3.5-4.5 4.5 4.5 4.5" />
+  </Icon>
+)
+
+/** chevron.right */
+export const ChevronRightIcon = (p: IconProps): JSX.Element => (
+  <Icon {...p}>
+    <path d="m6 3.5 4.5 4.5-4.5 4.5" />
+  </Icon>
+)
+
+/** xmark */
+export const CloseIcon = (p: IconProps): JSX.Element => (
+  <Icon {...p}>
+    <path d="m4 4 8 8M12 4l-8 8" />
+  </Icon>
+)
+
+/** play.fill */
+export const PlayIcon = ({ size = 16, className }: IconProps): JSX.Element => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden className={className}>
+    <path d="M5 3.2v9.6c0 .5.5.8.9.5l7.4-4.8a.6.6 0 0 0 0-1L5.9 2.7c-.4-.3-.9 0-.9.5Z" />
+  </svg>
+)
+
+/** photo */
+export const PhotoIcon = (p: IconProps): JSX.Element => (
+  <Icon {...p}>
+    <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+    <circle cx="5.5" cy="6" r="1.2" />
+    <path d="m1.8 12 3.7-3.5 2.5 2.3 2.5-2.8 3.7 4" />
+  </Icon>
+)

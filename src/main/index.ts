@@ -3,6 +3,7 @@ import {
   shell,
   BrowserWindow,
   Menu,
+  clipboard,
   ipcMain,
   nativeImage,
   nativeTheme,
@@ -34,6 +35,9 @@ import { startMediaServer } from './media-server'
 import { moveDataFolder } from './data-folder'
 
 const iconPath = join(__dirname, '../../build/icon.png')
+
+// The file types the media library imports (see media.ts).
+const MEDIA_EXTENSIONS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'avif', 'mp4', 'mov', 'webm', 'm4v']
 
 // How long a closing window or a quitting app waits for the renderer to save.
 const FLUSH_TIMEOUT_MS = 2000
@@ -439,7 +443,7 @@ app.whenReady().then(async () => {
   })
   const endSessions = (): void => archive.entries.endAllSessions()
 
-  const mediaServer = await startMediaServer(archive.media.serve)
+  const mediaServer = await startMediaServer(archive.media)
   app.on('will-quit', () => void mediaServer.close())
 
   ipcMain.handle('appearance:get', () => appearanceState())
@@ -509,16 +513,53 @@ app.whenReady().then(async () => {
   ipcMain.handle('thoughts:promote', (_event, id: number, folderId: number | null) =>
     archive.entries.promoteThought(id, folderId)
   )
-  ipcMain.handle('media:import', (_event, sourcePath: string) => archive.media.import(sourcePath))
+  // Each import also starts its strip thumbnail, so it is ready when shown.
+  const importMedia = (sourcePath: string): ReturnType<typeof archive.media.import> => {
+    const imported = archive.media.import(sourcePath)
+    void archive.media.thumbnail(imported.fileName)
+    return imported
+  }
+  ipcMain.handle('media:import', (_event, sourcePath: string) => importMedia(sourcePath))
   // Pasted media with no file on disk (a copied screenshot): write the bytes
   // to a temporary file and import that, so the same path runs.
   ipcMain.handle('media:importData', (_event, name: string, data: Uint8Array) => {
     const temp = join(tmpdir(), `archive-paste-${randomUUID()}${extname(name).toLowerCase()}`)
     writeFileSync(temp, data)
     try {
-      return archive.media.import(temp)
+      return importMedia(temp)
     } finally {
       rmSync(temp, { force: true })
+    }
+  })
+  // The strip's "+" tile: an Open panel for images and videos, as a sheet.
+  ipcMain.handle('media:choose', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.OpenDialogOptions = {
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Images and Videos', extensions: MEDIA_EXTENSIONS }]
+    }
+    const { canceled, filePaths } = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return canceled ? [] : filePaths
+  })
+  // A video's length for the strip badge (null when unknown). Makes the
+  // thumbnail too, if it is not cached yet.
+  ipcMain.handle('media:info', async (_event, fileName: string) => {
+    const thumb = await archive.media.thumbnail(fileName)
+    return { duration: thumb?.duration ?? null }
+  })
+  ipcMain.handle('media:showInFinder', (_event, fileName: string) => {
+    const path = archive.media.filePath(fileName)
+    if (path) shell.showItemInFolder(path)
+  })
+  // Copy: an image as image data; a video as its file, as Finder copies it.
+  ipcMain.handle('media:copy', (_event, fileName: string) => {
+    const path = archive.media.filePath(fileName)
+    if (!path) return
+    const image = /\.(jpe?g|png|gif|webp|heic|avif)$/i.test(fileName) ? nativeImage.createFromPath(path) : null
+    if (image && !image.isEmpty()) {
+      clipboard.writeImage(image)
+    } else {
+      clipboard.writeBuffer('public.file-url', Buffer.from(`file://${encodeURI(path)}`))
     }
   })
   ipcMain.handle('view:setFocusMode', (_event, on: boolean) => {

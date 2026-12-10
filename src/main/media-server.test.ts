@@ -17,7 +17,7 @@ async function serveOneFile(): Promise<{ fileName: string; url: string }> {
   const source = join(fx.workDir, 'photo.png')
   writeFileSync(source, '0123456789')
   const { fileName } = fx.archive.media.import(source)
-  server = await startMediaServer(fx.archive.media.serve)
+  server = await startMediaServer(fx.archive.media)
   return { fileName, url: server.baseUrl + encodeURIComponent(fileName) }
 }
 

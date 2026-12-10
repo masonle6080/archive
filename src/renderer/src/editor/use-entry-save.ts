@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import type { Entry } from '../../../shared/types'
 import { serializeMarkdown } from './markdown'
+import { joinBody, type StripItem } from './strip'
 import { registerFlush } from '@renderer/lib/flush'
 
 // Autosave for one entry's title and body. It saves about 1s after the last
@@ -12,8 +13,10 @@ import { registerFlush } from '@renderer/lib/flush'
 // - anything calls flushAll (Cmd+S, window blur, close, quit, a restore, a
 //   checkpoint).
 //
-// It writes only when the Markdown differs from what was saved last, so
-// opening and leaving an entry writes nothing. It saves the title and body
+// The body is the media strip's block, then the text (see strip.ts). It
+// writes only when that Markdown differs from what was loaded or saved last,
+// so opening and leaving an entry writes nothing, even when its media are
+// not yet at the top. It saves the title and body
 // only: the inspector changes the brainstorm and folder through their own
 // calls, and this save must not overwrite them.
 
@@ -24,15 +27,21 @@ export type SaveStatus = 'saved' | 'editing'
 
 interface Draft {
   title: string
-  /** The body document; serialized only when a save runs. */
+  /** The strip, in order. */
+  media: readonly StripItem[]
+  /** The text document; serialized only when a save runs. */
   doc: PMNode
+}
+
+function bodyOf(draft: Draft): string {
+  return joinBody(draft.media, serializeMarkdown(draft.doc))
 }
 
 export interface EntrySave {
   /** The content as loaded, read back through the editor. Call once, on load. */
-  setBaseline: (title: string, doc: PMNode) => void
+  setBaseline: (title: string, media: readonly StripItem[], doc: PMNode) => void
   /** Records an edit and restarts the save timer. */
-  change: (title: string, doc: PMNode) => void
+  change: (title: string, media: readonly StripItem[], doc: PMNode) => void
   /** Saves now if anything changed, and waits for any save in flight. */
   flush: () => Promise<void>
 }
@@ -58,7 +67,7 @@ export function useEntrySave(
     const base = baseline.current
     const next = draft.current
     if (base && next) {
-      const body = serializeMarkdown(next.doc)
+      const body = bodyOf(next)
       if (next.title !== base.title || body !== base.body) {
         // Saves run one after another, so an older save never lands last.
         baseline.current = { title: next.title, body }
@@ -73,14 +82,14 @@ export function useEntrySave(
     if (!timer.current) onStatusRef.current('saved')
   }, [entryId])
 
-  const setBaseline = useCallback((title: string, doc: PMNode) => {
-    baseline.current = { title, body: serializeMarkdown(doc) }
-    draft.current = { title, doc }
+  const setBaseline = useCallback((title: string, media: readonly StripItem[], doc: PMNode) => {
+    draft.current = { title, media, doc }
+    baseline.current = { title, body: bodyOf(draft.current) }
   }, [])
 
   const change = useCallback(
-    (title: string, doc: PMNode) => {
-      draft.current = { title, doc }
+    (title: string, media: readonly StripItem[], doc: PMNode) => {
+      draft.current = { title, media, doc }
       onStatusRef.current('editing')
       if (timer.current) clearTimeout(timer.current)
       timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS)

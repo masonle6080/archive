@@ -92,13 +92,20 @@ interface Api {
     count: () => Promise<number>
   }
   media: {
-    /** `http://127.0.0.1:<port>/<secret>/`; append an encoded file name. */
+    /** `http://127.0.0.1:<port>/<secret>/`; append an encoded file name, or `thumbs/` and one. */
     baseUrl: string
     import: (sourcePath: string) => Promise<ImportedMedia>
     /** Imports media from bytes, for pasted media that has no file. */
     importData: (name: string, data: Uint8Array) => Promise<ImportedMedia>
     /** The file's path on disk, or '' when it has none. */
     getPathForFile: (file: File) => string
+    /** An Open panel (sheet) for images and videos; the chosen paths, or none. */
+    choose: () => Promise<string[]>
+    /** A video's length in seconds, for the strip badge; makes the thumbnail too. */
+    info: (fileName: string) => Promise<{ duration: number | null }>
+    showInFinder: (fileName: string) => Promise<void>
+    /** Copies an image as image data, or a video as its file. */
+    copy: (fileName: string) => Promise<void>
   }
   view: {
     setFocusMode: (on: boolean) => Promise<void>

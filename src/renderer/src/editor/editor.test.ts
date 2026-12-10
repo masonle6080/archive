@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Editor } from '@tiptap/core'
 import { contentExtensions } from './schema'
 import { parseMarkdown, serializeMarkdown } from './markdown'
+import { joinBody, moveMedia, splitBody } from './strip'
 
 // The real TipTap editor, in a DOM: loading Markdown into it and reading it
 // back changes nothing, and the Markdown input rules make the right nodes.
@@ -67,6 +68,24 @@ describe('Editor round trip', () => {
 
   it('reads back an empty body as empty', () => {
     expect(serializeMarkdown(load('').state.doc)).toBe('')
+  })
+})
+
+describe('Media strip load', () => {
+  // The save hook compares the body it would write with the body as loaded
+  // (strip block + the editor's text). Loading must not change the text, so
+  // an unedited entry writes nothing, even with media below the top.
+  it('reads back the text part unchanged, so an unedited entry writes nothing', () => {
+    const body = ['Video below.', '', '<video src="archive-media://v.mp4"></video>', '', BODY].join('\n')
+    const { media, text } = splitBody(body)
+    const ed = load(text)
+
+    const loaded = joinBody(media, serializeMarkdown(ed.state.doc))
+
+    expect(serializeMarkdown(ed.state.doc)).toBe(text)
+    expect(loaded).toBe(joinBody(media, text))
+    // A strip edit changes the body to write.
+    expect(joinBody(moveMedia(media, 2, 0), serializeMarkdown(ed.state.doc))).not.toBe(loaded)
   })
 })
 

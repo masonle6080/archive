@@ -126,7 +126,11 @@ const api = {
       ipcRenderer.invoke('media:import', sourcePath),
     importData: (name: string, data: Uint8Array): Promise<ImportedMedia> =>
       ipcRenderer.invoke('media:importData', name, data),
-    getPathForFile: (file: File): string => webUtils.getPathForFile(file)
+    getPathForFile: (file: File): string => webUtils.getPathForFile(file),
+    choose: (): Promise<string[]> => ipcRenderer.invoke('media:choose'),
+    info: (fileName: string): Promise<{ duration: number | null }> => ipcRenderer.invoke('media:info', fileName),
+    showInFinder: (fileName: string): Promise<void> => ipcRenderer.invoke('media:showInFinder', fileName),
+    copy: (fileName: string): Promise<void> => ipcRenderer.invoke('media:copy', fileName)
   },
   view: {
     /** Tells the main process the focus state, for the View menu label. */

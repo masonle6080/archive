@@ -1,8 +1,7 @@
 import type { ImportedMedia } from '../../../shared/types'
-import type { Editor } from '@tiptap/core'
-import type { EditorView } from '@tiptap/pm/view'
 import { InlineImage, Video } from './schema'
 import { mediaUrl } from '../lib/media'
+import type { StripItem } from './strip'
 
 // Display for media nodes. The document keeps `archive-media://<file>`; only
 // the node views on screen use the loopback media server URL, so copy, paste,
@@ -79,11 +78,9 @@ export const VideoView = Video.extend({
   }
 })
 
-/** The document node for an imported media file. */
-export function mediaNode(media: ImportedMedia): { type: string; attrs: Record<string, string> } {
-  return media.type === 'video'
-    ? { type: 'video', attrs: { src: SCHEME + media.fileName } }
-    : { type: 'image', attrs: { src: SCHEME + media.fileName } }
+/** The strip item for an imported media file. */
+export function stripItemFor(media: ImportedMedia): StripItem {
+  return { kind: media.type, src: SCHEME + media.fileName, alt: null, title: null }
 }
 
 const MEDIA_EXTENSIONS = /\.(jpe?g|png|gif|webp|heic|avif|mp4|mov|webm|m4v)$/i
@@ -116,26 +113,28 @@ export async function importFile(file: File): Promise<ImportedMedia> {
   return window.api.media.importData(name, new Uint8Array(await file.arrayBuffer()))
 }
 
-/** Imports the files and inserts them at `pos`, in order. */
-export async function insertFiles(editor: Editor, files: File[], pos: number): Promise<void> {
-  let at = pos
+/** Imports the files in order, skipping any that fail; resolves to their strip items. */
+export async function importFiles(files: File[]): Promise<StripItem[]> {
+  const items: StripItem[] = []
   for (const file of files) {
-    let media: ImportedMedia
     try {
-      media = await importFile(file)
+      items.push(stripItemFor(await importFile(file)))
     } catch (error) {
-      console.error('[editor] media import failed', file.name, error)
-      continue
+      console.error('[media] import failed', file.name, error)
     }
-    if (editor.isDestroyed) return
-    at = Math.min(at, editor.state.doc.content.size)
-    editor.chain().insertContentAt(at, mediaNode(media)).run()
-    // The next file goes after the one just inserted.
-    at = editor.state.selection.to
   }
+  return items
 }
 
-/** The document position under a drop, or null when it is outside the text. */
-export function dropPosition(view: EditorView, event: DragEvent): number | null {
-  return view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos ?? null
+/** Imports files chosen in the Open panel; resolves to their strip items. */
+export async function importPaths(paths: string[]): Promise<StripItem[]> {
+  const items: StripItem[] = []
+  for (const path of paths) {
+    try {
+      items.push(stripItemFor(await window.api.media.import(path)))
+    } catch (error) {
+      console.error('[media] import failed', path, error)
+    }
+  }
+  return items
 }
