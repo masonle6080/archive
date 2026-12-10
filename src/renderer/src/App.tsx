@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { EntrySort, Folder, Thought } from '../../shared/types'
 import { Sidebar } from '@renderer/components/Sidebar'
 import { EntryList, entryItems, type ListItem } from '@renderer/components/EntryList'
@@ -8,8 +8,7 @@ import { CheckpointSheet } from '@renderer/components/CheckpointSheet'
 import { flushAll } from '@renderer/lib/flush'
 import { SidebarLeftIcon } from '@renderer/components/icons'
 import { followAppearance } from '@renderer/lib/appearance'
-import { dateGroupLabel, parseDbDate } from '@renderer/lib/date'
-import { folderForNewEntry, type SidebarSelection } from '@renderer/lib/selection'
+import { folderForNewEntry, launchPlan, type SidebarSelection } from '@renderer/lib/selection'
 
 const SORT_KEY = 'archive.listSort'
 const SIDEBAR_KEY = 'archive.sidebarHidden'
@@ -45,6 +44,10 @@ function App(): JSX.Element {
   const [folders, setFolders] = useState<Folder[]>([])
   const [thoughtCount, setThoughtCount] = useState(0)
   const [selection, setSelection] = useState<SidebarSelection>({ kind: 'all' })
+  const selectionRef = useRef(selection)
+  selectionRef.current = selection
+  // False until the launch state is restored: nothing loads or saves before.
+  const [launched, setLaunched] = useState(false)
   const [sort, setSort] = useState<EntrySort>(storedSort)
   const [items, setItems] = useState<ListItem[] | null>(null)
   const [selectedId, setSelectedId] = useState<number | null>(null)
@@ -76,14 +79,46 @@ function App(): JSX.Element {
 
   useEffect(() => followAppearance(), [])
 
-  // The body font (serif or sans) is read once at start; the Settings
-  // window (#18) will change it live. The inspector opens as it was left.
+  // Today (the sidebar item, File → Today, Cmd+T): open today's journal
+  // entry, or create it. The list shows the Journal folder, with today's
+  // entry selected.
+  const openToday = useCallback(async () => {
+    const entry = await window.api.entries.openToday()
+    // Clear the list only when coming from another selection, so a second
+    // Today does not blank it.
+    if (selectionRef.current.kind !== 'today') setItems(null)
+    setSelection({ kind: 'today' })
+    setSelectedId(entry.id)
+    refresh()
+  }, [refresh])
+  useEffect(() => window.api.onMenu('menu:today', () => void openToday()), [openToday])
+
+  // At launch: read the settings once. The body font (serif or sans) is set;
+  // the Settings window (#18) will change it live. The inspector opens as it
+  // was left. The last sidebar selection and entry reopen; when that entry is
+  // gone or deleted, Today opens instead (see launchPlan).
   useEffect(() => {
-    window.api.settings.get().then((settings) => {
+    const launch = async (): Promise<void> => {
+      const settings = await window.api.settings.get()
       document.documentElement.dataset.bodyFont = settings.bodyFont
       setInspectorOpen(settings.inspectorOpen)
-    })
-  }, [])
+      const saved = settings.lastOpen
+      const [entry, folders] = await Promise.all([
+        saved?.entryId ? window.api.entries.get(saved.entryId) : Promise.resolve(null),
+        window.api.folders.list()
+      ])
+      const plan = launchPlan(saved, entry, folders.map((f) => f.id))
+      if (plan.kind === 'today') {
+        await openToday()
+      } else {
+        setSelection(plan.selection)
+        setSelectedId(plan.entryId)
+      }
+    }
+    launch()
+      .catch((error) => console.error('Launch restore failed:', error))
+      .finally(() => setLaunched(true))
+  }, [openToday])
 
   // View → Show / Hide Inspector (Opt+Cmd+I) and the toolbar button. The
   // main process saves the state and keeps the menu label in step.
@@ -118,6 +153,7 @@ function App(): JSX.Element {
 
   // Load the list for the sidebar selection.
   useEffect(() => {
+    if (!launched) return
     let current = true
     const load = async (): Promise<ListItem[]> => {
       switch (selection.kind) {
@@ -126,12 +162,8 @@ function App(): JSX.Element {
         case 'trash':
           return entryItems(await window.api.entries.listTrashed(), 'deletedAt')
         case 'today': {
-          // A stand-in until #14: the entries changed today.
-          const entries = await window.api.entries.list(null, 'modified')
-          return entryItems(
-            entries.filter((e) => dateGroupLabel(parseDbDate(e.updatedAt)) === 'Today'),
-            'updatedAt'
-          )
+          const entries = await window.api.entries.listJournal(sort)
+          return entryItems(entries, sort === 'created' ? 'createdAt' : 'updatedAt')
         }
         case 'all':
         case 'folder': {
@@ -150,9 +182,13 @@ function App(): JSX.Element {
     return () => {
       current = false
     }
-  }, [selection, sort, refreshToken])
+  }, [launched, selection, sort, refreshToken])
 
   function selectSidebar(next: SidebarSelection): void {
+    if (next.kind === 'today') {
+      void openToday()
+      return
+    }
     setItems(null)
     setSelection(next)
   }
@@ -172,8 +208,11 @@ function App(): JSX.Element {
   const newEntry = useCallback(async () => {
     const folderId = folderForNewEntry(selection)
     const entry = await window.api.entries.create({ title: '', body: '', brainstorm: null, folderId })
-    // Thoughts and Recently Deleted do not list entries, so show the new one in All Entries.
-    if (selection.kind === 'thoughts' || selection.kind === 'trash') setSelection({ kind: 'all' })
+    // Thoughts and Recently Deleted do not list entries, and Today lists the
+    // journal only, so show the new one in All Entries.
+    if (selection.kind === 'thoughts' || selection.kind === 'trash' || selection.kind === 'today') {
+      setSelection({ kind: 'all' })
+    }
     setSelectedId(entry.id)
     refresh()
   }, [selection, refresh])
@@ -197,6 +236,14 @@ function App(): JSX.Element {
   const isEntryList = selection.kind !== 'thoughts'
   const openEntryId = isEntryList ? selectedId : null
 
+  // Save the selection and the open entry on each change, for the next
+  // launch. Only once the list matches the selection: while it loads, the
+  // open entry may still be one from the previous list.
+  useEffect(() => {
+    if (!launched || items === null) return
+    void window.api.view.setLastOpen({ selection, entryId: openEntryId })
+  }, [launched, items, selection, openEntryId])
+
   // File → Create Checkpoint… (Shift+Cmd+S) and the toolbar button open the
   // sheet when an entry that can change is open.
   const openCheckpointSheet = useCallback(() => {
@@ -213,7 +260,7 @@ function App(): JSX.Element {
     setCheckpointOpen(false)
     refresh()
   }
-  const canSort = selection.kind === 'all' || selection.kind === 'folder'
+  const canSort = selection.kind === 'all' || selection.kind === 'folder' || selection.kind === 'today'
 
   return (
     <div className="flex h-full w-full overflow-hidden">
@@ -231,7 +278,7 @@ function App(): JSX.Element {
         <EntryList
           title={listTitle(selection, folders)}
           items={items}
-          grouped={canSort ? sort !== 'title' : selection.kind !== 'today'}
+          grouped={canSort ? sort !== 'title' : true}
           sort={canSort ? sort : undefined}
           onSortChange={changeSort}
           onNewEntry={selection.kind === 'trash' || selection.kind === 'thoughts' ? undefined : () => void newEntry()}

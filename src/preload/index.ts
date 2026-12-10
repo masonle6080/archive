@@ -9,6 +9,7 @@ import type {
   EntrySort,
   EntrySummary,
   Folder,
+  LastOpen,
   ImportedMedia,
   PopupMenuItem,
   Revision,
@@ -24,6 +25,7 @@ const mediaBaseUrl =
 
 const MENU_CHANNELS = [
   'menu:new-entry',
+  'menu:today',
   'menu:toggle-focus',
   'menu:toggle-inspector',
   'menu:save',
@@ -37,6 +39,11 @@ const api = {
     list: (folderId: number | null, sort?: EntrySort): Promise<EntrySummary[]> =>
       ipcRenderer.invoke('entries:list', folderId, sort),
     listTrashed: (): Promise<EntrySummary[]> => ipcRenderer.invoke('entries:listTrashed'),
+    /** The Journal folder's entries and every Today entry, not trashed. */
+    listJournal: (sort?: EntrySort): Promise<EntrySummary[]> =>
+      ipcRenderer.invoke('entries:listJournal', sort),
+    /** Today's journal entry; creates it (and the Journal folder) when missing. */
+    openToday: (): Promise<Entry> => ipcRenderer.invoke('entries:openToday'),
     get: (id: number): Promise<Entry | null> => ipcRenderer.invoke('entries:get', id),
     create: (input: EntryInput): Promise<Entry> => ipcRenderer.invoke('entries:create', input),
     /** Saves the title and body only; the brainstorm and folder stay as stored. */
@@ -86,7 +93,10 @@ const api = {
     setFocusMode: (on: boolean): Promise<void> => ipcRenderer.invoke('view:setFocusMode', on),
     /** Tells the main process the inspector state, to save it and label the menu. */
     setInspectorOpen: (open: boolean): Promise<void> =>
-      ipcRenderer.invoke('view:setInspectorOpen', open)
+      ipcRenderer.invoke('view:setInspectorOpen', open),
+    /** Saves the sidebar selection and the open entry, for the next launch. */
+    setLastOpen: (lastOpen: LastOpen): Promise<void> =>
+      ipcRenderer.invoke('view:setLastOpen', lastOpen)
   },
   /** Shows a native menu at the mouse; resolves to the chosen item id, or null. */
   popupMenu: (items: PopupMenuItem[]): Promise<string | null> =>

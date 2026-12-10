@@ -1,14 +1,41 @@
 import { app } from 'electron'
 import { join } from 'path'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
-import type { BodyFont, Settings, ThemeSource } from '../shared/types'
+import type { BodyFont, LastOpen, Settings, ThemeSource } from '../shared/types'
 
-// Settings hold the theme, the body font, and whether the inspector is open. The Home view's user name, quotes, and goals
+// Settings hold the theme, the body font, whether the inspector is open, and
+// what was open last (for launch). The Home view's user name, quotes, and goals
 // are gone: readSettings drops them, so the next write removes them from disk.
 const DEFAULT_SETTINGS: Settings = {
   themeSource: 'system',
   bodyFont: 'serif',
-  inspectorOpen: false
+  inspectorOpen: false,
+  lastOpen: null
+}
+
+const SELECTION_KINDS = ['today', 'all', 'thoughts', 'folder', 'trash']
+
+function isId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0
+}
+
+function isLastOpen(value: unknown): value is LastOpen {
+  if (!value || typeof value !== 'object') return false
+  const { selection, entryId } = value as Record<string, unknown>
+  if (!selection || typeof selection !== 'object') return false
+  const { kind, id } = selection as Record<string, unknown>
+  if (typeof kind !== 'string' || !SELECTION_KINDS.includes(kind)) return false
+  if (kind === 'folder' && !isId(id)) return false
+  return entryId === null || isId(entryId)
+}
+
+/** A clean copy, so no stray keys reach the file. */
+function lastOpenOf(value: LastOpen): LastOpen {
+  const selection =
+    value.selection.kind === 'folder'
+      ? { kind: 'folder' as const, id: value.selection.id }
+      : { kind: value.selection.kind }
+  return { selection, entryId: value.entryId }
 }
 
 function isThemeSource(value: unknown): value is ThemeSource {
@@ -32,7 +59,8 @@ function readSettings(): Settings {
       themeSource: isThemeSource(parsed.themeSource) ? parsed.themeSource : DEFAULT_SETTINGS.themeSource,
       bodyFont: isBodyFont(parsed.bodyFont) ? parsed.bodyFont : DEFAULT_SETTINGS.bodyFont,
       inspectorOpen:
-        typeof parsed.inspectorOpen === 'boolean' ? parsed.inspectorOpen : DEFAULT_SETTINGS.inspectorOpen
+        typeof parsed.inspectorOpen === 'boolean' ? parsed.inspectorOpen : DEFAULT_SETTINGS.inspectorOpen,
+      lastOpen: isLastOpen(parsed.lastOpen) ? lastOpenOf(parsed.lastOpen) : null
     }
   } catch {
     return DEFAULT_SETTINGS
@@ -52,6 +80,7 @@ export function updateSettings(patch: Partial<Settings>): Settings {
   if (isThemeSource(patch.themeSource)) next.themeSource = patch.themeSource
   if (isBodyFont(patch.bodyFont)) next.bodyFont = patch.bodyFont
   if (typeof patch.inspectorOpen === 'boolean') next.inspectorOpen = patch.inspectorOpen
+  if (isLastOpen(patch.lastOpen)) next.lastOpen = lastOpenOf(patch.lastOpen)
   writeSettings(next)
   return next
 }

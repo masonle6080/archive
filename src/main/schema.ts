@@ -8,10 +8,11 @@ import type Database from 'better-sqlite3'
 // - 1: entries in folders, media inline in the body, trash, revision kinds,
 //   and thoughts.
 // - 2: open editing sessions (edit_session), so a session survives a crash.
+// - 3: entry.journal_date, the local day (YYYY-MM-DD) of a Today entry.
 //
 // `upgradeSchema` brings any database to the current version.
 
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 const SCHEMA_V1 = `
 CREATE TABLE folder (
@@ -70,6 +71,22 @@ CREATE TABLE edit_session (
 );
 `
 
+// The local day (YYYY-MM-DD) that Today made the entry for; null for every
+// other entry. Only Today sets it: existing entries are not matched by title.
+// Not unique: a trashed journal entry keeps its date, and a restore may put
+// two entries on one day. Today then takes the newest.
+const SCHEMA_V3 = `
+ALTER TABLE entry ADD COLUMN journal_date TEXT;
+CREATE INDEX idx_entry_journal_date ON entry(journal_date);
+`
+
+// The steps from each version to the next. Step i takes version i to i + 1.
+const STEPS: Record<number, string> = { 1: SCHEMA_V2, 2: SCHEMA_V3 }
+
+function upgradeFrom(db: Database.Database, version: number): void {
+  for (let v = version; v < SCHEMA_VERSION; v++) db.exec(STEPS[v])
+}
+
 export interface UpgradeOptions {
   /** Called before a migration of existing data runs, outside any transaction. */
   backup(): void
@@ -90,9 +107,9 @@ export function upgradeSchema(db: Database.Database, { backup }: UpgradeOptions)
   const version = db.pragma('user_version', { simple: true }) as number
   if (version >= SCHEMA_VERSION) return
 
-  if (version === 1) {
+  if (version >= 1) {
     db.transaction(() => {
-      db.exec(SCHEMA_V2)
+      upgradeFrom(db, version)
       db.pragma(`user_version = ${SCHEMA_VERSION}`)
     })()
     return
@@ -101,7 +118,7 @@ export function upgradeSchema(db: Database.Database, { backup }: UpgradeOptions)
   if (!tableExists(db, 'post')) {
     db.transaction(() => {
       db.exec(SCHEMA_V1)
-      db.exec(SCHEMA_V2)
+      upgradeFrom(db, 1)
       db.pragma(`user_version = ${SCHEMA_VERSION}`)
     })()
     return
@@ -116,7 +133,7 @@ export function upgradeSchema(db: Database.Database, { backup }: UpgradeOptions)
     db.transaction(() => {
       addLegacyColumns(db)
       migrateLegacyToV1(db)
-      db.exec(SCHEMA_V2)
+      upgradeFrom(db, 1)
       const violations = db.pragma('foreign_key_check') as unknown[]
       if (violations.length > 0) {
         throw new Error(

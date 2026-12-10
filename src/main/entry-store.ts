@@ -25,6 +25,16 @@ interface EntryRow {
   created_at: string
   updated_at: string
   deleted_at: string | null
+  journal_date: string | null
+}
+
+/** The name of the folder Today files journal entries in. */
+export const JOURNAL_FOLDER = 'Journal'
+
+/** A Date's local day as YYYY-MM-DD. */
+function localDay(date: Date): string {
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
 interface RevisionRow {
@@ -96,6 +106,24 @@ export interface EntryStore {
   listThoughts(): Thought[]
   createThought(text: string): Thought
   countThoughts(): number
+  /**
+   * Today's journal entry: the newest entry, not trashed, whose journal_date
+   * is the clock's local day. It is found by that date only, so a renamed or
+   * moved entry is still today's. Null when there is none; creates nothing.
+   */
+  findToday(): Entry | null
+  /**
+   * Today's journal entry, created when there is none: empty, titled with
+   * the localized date ("Wednesday, December 9"), in the Journal folder
+   * (created when missing; the name matches in any case). A trashed entry
+   * for today does not count, so Today then creates a new one.
+   */
+  openToday(): Entry
+  /**
+   * What the sidebar's Today shows: entries not in the trash that are in
+   * the Journal folder or that Today made. Creates nothing.
+   */
+  listJournal(sort?: EntrySort): EntrySummary[]
 }
 
 // The entry store reads and writes entries, folders, revisions, and thoughts
@@ -106,9 +134,10 @@ export interface EntryStore {
 export function createEntryStore(
   db: Database.Database,
   sweep: () => void,
-  clock: Clock = () => new Date()
+  clock: Clock = () => new Date(),
+  locale?: string
 ): EntryStore {
-  const ENTRY_COLUMNS = `id, folder_id, title, body, brainstorm, created_at, updated_at, deleted_at`
+  const ENTRY_COLUMNS = `id, folder_id, title, body, brainstorm, created_at, updated_at, deleted_at, journal_date`
 
   function toSummary(row: EntryRow): EntrySummary {
     return {
@@ -118,6 +147,7 @@ export function createEntryStore(
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       deletedAt: row.deleted_at,
+      journalDate: row.journal_date,
       preview: previewLine(row.body)
     }
   }
@@ -378,6 +408,59 @@ export function createEntryStore(
     return (db.prepare(`SELECT COUNT(*) AS n FROM thought`).get() as { n: number }).n
   }
 
+  function journalFolderId(): number | null {
+    const row = db
+      .prepare(`SELECT id FROM folder WHERE name = ? COLLATE NOCASE ORDER BY sort_order, id LIMIT 1`)
+      .get(JOURNAL_FOLDER) as { id: number } | undefined
+    return row?.id ?? null
+  }
+
+  function findToday(): Entry | null {
+    const row = db
+      .prepare(
+        `SELECT ${ENTRY_COLUMNS} FROM entry
+         WHERE journal_date = ? AND deleted_at IS NULL
+         ORDER BY created_at DESC, id DESC LIMIT 1`
+      )
+      .get(localDay(clock())) as EntryRow | undefined
+    return row ? toEntry(row) : null
+  }
+
+  function openToday(): Entry {
+    const id = db.transaction(() => {
+      const existing = findToday()
+      if (existing) return existing.id
+      const now = clock()
+      const title = new Intl.DateTimeFormat(locale, {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric'
+      }).format(now)
+      const folderId = journalFolderId() ?? createFolder(JOURNAL_FOLDER).id
+      const stamp = sqlTime(now)
+      const result = db
+        .prepare(
+          `INSERT INTO entry (folder_id, title, body, brainstorm, created_at, updated_at, journal_date)
+           VALUES (?, ?, '', NULL, ?, ?, ?)`
+        )
+        .run(folderId, title, stamp, stamp, localDay(now))
+      return Number(result.lastInsertRowid)
+    })()
+    return getExisting(id)
+  }
+
+  function listJournal(sort: EntrySort = 'modified'): EntrySummary[] {
+    const orderBy = ORDER_BY[sort] ?? ORDER_BY.modified
+    const rows = db
+      .prepare(
+        `SELECT ${ENTRY_COLUMNS} FROM entry
+         WHERE deleted_at IS NULL AND (journal_date IS NOT NULL OR folder_id = ?)
+         ORDER BY ${orderBy}`
+      )
+      .all(journalFolderId())
+    return (rows as EntryRow[]).map(toSummary)
+  }
+
   return {
     list,
     listTrashed,
@@ -406,6 +489,9 @@ export function createEntryStore(
     reorderFolders,
     listThoughts,
     createThought,
-    countThoughts
+    countThoughts,
+    findToday,
+    openToday,
+    listJournal
   }
 }

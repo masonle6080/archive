@@ -21,6 +21,7 @@ import type {
   EntryContent,
   EntryInput,
   EntrySort,
+  LastOpen,
   PopupMenuItem,
   Settings,
   ThemeSource
@@ -203,6 +204,11 @@ function buildMenu(): void {
           accelerator: 'CmdOrCtrl+N',
           click: () => send('menu:new-entry')
         },
+        {
+          label: 'Today',
+          accelerator: 'CmdOrCtrl+T',
+          click: () => send('menu:today')
+        },
         { type: 'separator' as const },
         // Autosave saves on its own; Save only flushes the pending save.
         {
@@ -353,7 +359,9 @@ app.whenReady().then(async () => {
     archive = openArchive({
       db: join(userDataDir, 'blog.db'),
       mediaDir: join(userDataDir, 'media'),
-      ffmpegPath: findFfmpeg()
+      ffmpegPath: findFfmpeg(),
+      // Today's titles follow the system's region format, not the UI language.
+      locale: app.getSystemLocale()
     })
   } catch (error) {
     // A failed migration rolls back and leaves the database as it was. Do
@@ -405,6 +413,10 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle('entries:listTrashed', () => archive.entries.listTrashed())
   ipcMain.handle('entries:get', (_event, id: number) => archive.entries.get(id))
+  ipcMain.handle('entries:listJournal', (_event, sort?: EntrySort) =>
+    archive.entries.listJournal(sort)
+  )
+  ipcMain.handle('entries:openToday', () => archive.entries.openToday())
   ipcMain.handle('entries:create', (_event, input: EntryInput) => archive.entries.create(input))
   ipcMain.handle('entries:updateContent', (_event, id: number, content: EntryContent) =>
     archive.entries.updateContent(id, content)
@@ -458,6 +470,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('view:setFocusMode', (_event, on: boolean) => {
     focusMode = on
     buildMenu()
+  })
+  // The renderer reports the sidebar selection and the open entry on each
+  // change; the next launch reopens them.
+  ipcMain.handle('view:setLastOpen', (_event, lastOpen: LastOpen) => {
+    updateSettings({ lastOpen })
   })
   ipcMain.handle('view:setInspectorOpen', (_event, open: boolean) => {
     inspectorOpen = open

@@ -8,6 +8,7 @@ import type {
   EntrySort,
   EntrySummary,
   Folder,
+  LastOpen,
   ImportedMedia,
   PopupMenuItem,
   Revision,
@@ -19,6 +20,7 @@ import type {
 
 type MenuChannel =
   | 'menu:new-entry'
+  | 'menu:today'
   | 'menu:toggle-focus'
   | 'menu:toggle-inspector'
   | 'menu:save'
@@ -31,6 +33,10 @@ interface Api {
     list: (folderId: number | null, sort?: EntrySort) => Promise<EntrySummary[]>
     /** Entries in Recently Deleted, most recently deleted first. */
     listTrashed: () => Promise<EntrySummary[]>
+    /** The Journal folder's entries and every Today entry, not trashed. */
+    listJournal: (sort?: EntrySort) => Promise<EntrySummary[]>
+    /** Today's journal entry; creates it (and the Journal folder) when missing. */
+    openToday: () => Promise<Entry>
     get: (id: number) => Promise<Entry | null>
     create: (input: EntryInput) => Promise<Entry>
     /** Saves the title and body only; the brainstorm and folder stay as stored. */
@@ -74,6 +80,8 @@ interface Api {
     setFocusMode: (on: boolean) => Promise<void>
     /** Tells the main process the inspector state, to save it and label the menu. */
     setInspectorOpen: (open: boolean) => Promise<void>
+    /** Saves the sidebar selection and the open entry, for the next launch. */
+    setLastOpen: (lastOpen: LastOpen) => Promise<void>
   }
   /** Shows a native menu at the mouse; resolves to the chosen item id, or null. */
   popupMenu: (items: PopupMenuItem[]) => Promise<string | null>

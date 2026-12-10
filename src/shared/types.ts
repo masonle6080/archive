@@ -9,6 +9,8 @@ export interface EntrySummary {
   updatedAt: string
   /** When the entry went to Recently Deleted, or null when it is not trashed. */
   deletedAt: string | null
+  /** The local day (YYYY-MM-DD) Today made this entry for; null for other entries. */
+  journalDate: string | null
   /** The first line of body text, without Markdown or media, for the entry list. */
   preview: string
 }
@@ -91,9 +93,27 @@ export interface ConfirmOptions {
 /** The typeface of entry text: New York (serif) or SF Pro (sans). */
 export type BodyFont = 'serif' | 'sans'
 
+// What the sidebar has selected. The order of the sidebar is fixed:
+// Today, All Entries, Thoughts, the folders, Recently Deleted.
+export type SidebarSelection =
+  | { kind: 'today' }
+  | { kind: 'all' }
+  | { kind: 'thoughts' }
+  | { kind: 'folder'; id: number }
+  | { kind: 'trash' }
+
+/** The sidebar selection and the open entry, saved on change for the next launch. */
+export interface LastOpen {
+  selection: SidebarSelection
+  /** The open entry; null when none is open (Thoughts, an empty list). */
+  entryId: number | null
+}
+
 export interface Settings {
   themeSource: ThemeSource
   bodyFont: BodyFont
   /** The inspector pane is open. Closed by default. */
   inspectorOpen: boolean
+  /** What was open when the app last ran; null before the first change. */
+  lastOpen: LastOpen | null
 }
