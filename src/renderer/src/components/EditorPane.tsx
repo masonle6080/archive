@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Editor } from '@tiptap/core'
-import type { Entry } from '../../../shared/types'
-import { formatLongDate, parseDbDate } from '@renderer/lib/date'
+import type { Entry, RevisionDetail } from '../../../shared/types'
+import { formatHistoryDate, formatLongDate, parseDbDate } from '@renderer/lib/date'
+import { flushAll } from '@renderer/lib/flush'
+import type { SaveStatus } from '@renderer/editor/use-entry-save'
 import { EntryEditor, type OpenLinkEditor } from '@renderer/components/EntryEditor'
 import { FormatPopover } from '@renderer/components/FormatPopover'
+import { RevisionPreview } from '@renderer/components/RevisionPreview'
 import {
   BookmarkIcon,
   SearchIcon,
@@ -19,7 +22,10 @@ export function EditorPane({
   onSaved,
   insetForTrafficLights,
   inspectorOpen,
-  onToggleInspector
+  onToggleInspector,
+  onCreateCheckpoint,
+  previewRevisionId,
+  onEndPreview
 }: {
   entryId: number | null
   refreshToken: number
@@ -30,12 +36,22 @@ export function EditorPane({
   inspectorOpen: boolean
   /** Shows or hides the inspector; absent when it cannot show (Focus mode). */
   onToggleInspector?: () => void
+  /** Opens the Create Checkpoint sheet. */
+  onCreateCheckpoint: () => void
+  /** A snapshot of this entry to show read-only instead of the editor. */
+  previewRevisionId: number | null
+  /** Leaves the preview (Done, or after a restore). */
+  onEndPreview: () => void
 }): JSX.Element {
   const [entry, setEntry] = useState<Entry | null>(null)
   const [scrolled, setScrolled] = useState(false)
   const [editor, setEditor] = useState<Editor | null>(null)
   const [openLink, setOpenLink] = useState<OpenLinkEditor | null>(null)
   const [formatOpen, setFormatOpen] = useState(false)
+  const [status, setStatus] = useState<SaveStatus>('saved')
+  // Bumped by a restore: the editor remounts and loads the restored text.
+  const [editorVersion, setEditorVersion] = useState(0)
+  const [preview, setPreview] = useState<RevisionDetail | null>(null)
 
   useEffect(() => {
     let current = true
@@ -49,10 +65,39 @@ export function EditorPane({
     }
   }, [entryId, refreshToken])
 
+  useEffect(() => setStatus('saved'), [entryId])
+
+  useEffect(() => {
+    let current = true
+    if (entryId === null || previewRevisionId === null) {
+      setPreview(null)
+      return
+    }
+    window.api.entries.getRevision(entryId, previewRevisionId).then((r) => current && setPreview(r))
+    return () => {
+      current = false
+    }
+  }, [entryId, previewRevisionId])
+
   const shown = entry && entry.id === entryId ? entry : null
+  const previewing = !!shown && !!preview && previewRevisionId === preview.id
+
+  // Restore: save pending edits first, so nothing overwrites the restored
+  // text. The store snapshots the current text before it restores, so a
+  // restore can be undone from History.
+  async function restorePreview(): Promise<void> {
+    if (!shown || !preview) return
+    await flushAll()
+    const restored = await window.api.entries.revertToRevision(shown.id, preview.id)
+    setEntry(restored)
+    setEditorVersion((v) => v + 1)
+    onEndPreview()
+    onSaved(restored)
+  }
   const onLinkEditor = useCallback((open: OpenLinkEditor | null) => setOpenLink(() => open), [])
   const closeFormat = useCallback(() => setFormatOpen(false), [])
-  const canFormat = !!editor && !!shown && !shown.deletedAt
+  const canFormat = !!editor && !!shown && !shown.deletedAt && !previewing
+  const canCheckpoint = !!shown && !shown.deletedAt
 
   useEffect(() => {
     if (!canFormat) setFormatOpen(false)
@@ -79,10 +124,27 @@ export function EditorPane({
         >
           <TextFormatIcon size={18} />
         </button>
-        {/* Placeholders: Checkpoint (#13), Search (#16). */}
-        <button type="button" disabled className="tool-button" aria-label="Create Checkpoint" title="Create Checkpoint">
+        {/* No Save button: autosave. A quiet state label instead. */}
+        {shown && !shown.deletedAt && (
+          <span
+            role="status"
+            aria-live="polite"
+            className="mr-auto pl-1 text-[12px] text-label-3"
+          >
+            {status === 'editing' ? 'Editing' : 'Saved'}
+          </span>
+        )}
+        <button
+          type="button"
+          disabled={!canCheckpoint}
+          onClick={onCreateCheckpoint}
+          className="tool-button"
+          aria-label="Create Checkpoint"
+          title="Create Checkpoint (⇧⌘S)"
+        >
           <BookmarkIcon size={17} />
         </button>
+        {/* Placeholder: Search (#16). */}
         <button
           type="button"
           disabled={!onToggleInspector}
@@ -98,6 +160,23 @@ export function EditorPane({
           <SearchIcon size={17} />
         </button>
       </div>
+      {previewing && preview && (
+        <div className="flex flex-none items-center gap-2 border-b-hairline bg-fill-4 px-4 py-2" role="region" aria-label="Snapshot preview">
+          <p className="min-w-0 flex-1 truncate text-[12px] text-label-2">
+            Previewing{' '}
+            <span className="font-medium text-label">
+              {preview.kind === 'checkpoint' && preview.name ? `“${preview.name}”, ` : ''}
+              {formatHistoryDate(parseDbDate(preview.createdAt))}
+            </span>
+          </p>
+          <button type="button" className="push-button" onClick={() => void restorePreview()} disabled={!!shown.deletedAt}>
+            Restore
+          </button>
+          <button type="button" className="push-button is-default" onClick={onEndPreview}>
+            Done
+          </button>
+        </div>
+      )}
       {formatOpen && editor && (
         <FormatPopover editor={editor} onOpenLink={() => openLink?.()} onClose={closeFormat} />
       )}
@@ -106,8 +185,15 @@ export function EditorPane({
         className="min-h-0 flex-1 overflow-y-auto"
         onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}
       >
-        {shown ? (
+        {previewing && preview && (
           <article className="mx-auto max-w-[760px] px-10 pb-[40vh] pt-3">
+            <RevisionPreview key={preview.id} revision={preview} />
+          </article>
+        )}
+        {shown ? (
+          // The editor stays mounted while a snapshot shows, so the editing
+          // session goes on and nothing pending is lost.
+          <article className="mx-auto max-w-[760px] px-10 pb-[40vh] pt-3" hidden={previewing}>
             <p className="mb-5 text-center text-[12px] text-label-3">
               {formatLongDate(parseDbDate(shown.updatedAt))}
             </p>
@@ -117,9 +203,10 @@ export function EditorPane({
               </p>
             )}
             <EntryEditor
-              key={shown.id}
+              key={`${shown.id}:${editorVersion}`}
               entry={shown}
               onSaved={onSaved}
+              onStatus={setStatus}
               onEditor={setEditor}
               onLinkEditor={onLinkEditor}
             />

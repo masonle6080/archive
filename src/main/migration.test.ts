@@ -283,7 +283,7 @@ describe('legacy migration', () => {
     const tables = query<{ name: string }>(
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name != 'sqlite_sequence' ORDER BY name`
     ).map((t) => t.name)
-    expect(tables).toEqual(['entry', 'folder', 'revision', 'thought'])
+    expect(tables).toEqual(['edit_session', 'entry', 'folder', 'revision', 'thought'])
     expect(query(`SELECT * FROM thought`)).toEqual([])
   })
 
@@ -292,7 +292,7 @@ describe('legacy migration', () => {
 
     const { entries } = open()
     const created = entries.create({ title: 'New', body: '', brainstorm: null, folderId: null })
-    entries.update(16, { title: 'Camden', body: 'Changed.', brainstorm: 'ideas', folderId: 6 })
+    entries.createCheckpoint(16, 'After the migration')
 
     expect(created.id).toBe(40)
     expect(entries.listRevisions(16)[0].id).toBe(103)
@@ -378,5 +378,28 @@ describe('legacy migration failure', () => {
     expect(() => open()).toThrow(/foreign key/i)
 
     expect(dump()).toBe(before)
+  })
+})
+
+describe('schema version 1 to 2', () => {
+  it('adds the edit_session table and keeps every row', () => {
+    const first = open()
+    const entry = first.entries.create({ title: 'Kept', body: 'Body.', brainstorm: null, folderId: null })
+    first.entries.createCheckpoint(entry.id, 'Kept too')
+    close()
+    // Turn the file back into a version 1 database.
+    const db = new Database(dbPath)
+    db.exec(`DROP TABLE edit_session`)
+    db.pragma('user_version = 1')
+    db.close()
+
+    const { entries } = open()
+
+    expect(query<{ v: number }>(`SELECT user_version AS v FROM pragma_user_version`)[0].v).toBe(2)
+    expect(entries.get(entry.id)).toMatchObject({ title: 'Kept', body: 'Body.' })
+    expect(entries.listRevisions(entry.id).map((r) => r.name)).toEqual(['Kept too'])
+    entries.updateContent(entry.id, { title: 'Kept', body: 'Changed.' })
+    entries.endSession(entry.id)
+    expect(entries.listRevisions(entry.id)).toHaveLength(2)
   })
 })

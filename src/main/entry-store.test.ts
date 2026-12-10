@@ -74,21 +74,14 @@ describe('update on a missing entry', () => {
 })
 
 describe('revisions on update', () => {
-  it('an update with changed content adds exactly one auto revision holding the old content', () => {
+  it('an update with changed content writes the entry and adds no revision', () => {
+    // Snapshots come only from editing sessions, checkpoints, and restore.
     const entry = fx.archive.entries.create(fullEntry())
 
-    fx.archive.entries.update(entry.id, fullEntry({ title: 'Last light', body: 'Dusk.' }))
+    const updated = fx.archive.entries.update(entry.id, fullEntry({ title: 'Last light', body: 'Dusk.' }))
 
-    const revisions = fx.archive.entries.listRevisions(entry.id)
-    expect(revisions).toHaveLength(1)
-    expect(revisions[0]).toMatchObject({ kind: 'auto', name: null, title: 'First light' })
-    expect(fx.archive.entries.getRevision(entry.id, revisions[0].id)).toMatchObject({
-      kind: 'auto',
-      name: null,
-      title: 'First light',
-      body: 'The sun came up over the ridge.',
-      brainstorm: 'ideas'
-    })
+    expect(updated).toMatchObject({ title: 'Last light', body: 'Dusk.' })
+    expect(fx.archive.entries.listRevisions(entry.id)).toEqual([])
   })
 
   it('a folder change alone moves the entry and adds no revision', () => {
@@ -136,20 +129,6 @@ describe('content update (the editor body save)', () => {
       folderId: notes.id
     })
     expect(fx.archive.entries.get(entry.id)).toEqual(saved)
-  })
-
-  it('adds one auto revision with the old content when the content changed', () => {
-    const entry = fx.archive.entries.create(fullEntry())
-
-    fx.archive.entries.updateContent(entry.id, { title: 'Last light', body: 'Dusk.' })
-
-    const revisions = fx.archive.entries.listRevisions(entry.id)
-    expect(revisions).toHaveLength(1)
-    expect(fx.archive.entries.getRevision(entry.id, revisions[0].id)).toMatchObject({
-      title: 'First light',
-      body: 'The sun came up over the ridge.',
-      brainstorm: 'ideas'
-    })
   })
 
   it('adds no revision when the title and body are unchanged', () => {
@@ -221,46 +200,6 @@ describe('move to folder', () => {
     expect(() => fx.archive.entries.moveToFolder(9999, entry.folderId)).toThrow('Entry not found')
     expect(() => fx.archive.entries.moveToFolder(entry.id, 9999)).toThrow()
     expect(fx.archive.entries.get(entry.id)).toEqual(entry)
-  })
-})
-
-describe('revert to revision', () => {
-  it('restores content, keeps the folder, and snapshots the pre-revert content', () => {
-    const entry = fx.archive.entries.create(fullEntry())
-    fx.archive.entries.update(entry.id, fullEntry({ title: 'Last light', body: 'Dusk.' }))
-    const [original] = fx.archive.entries.listRevisions(entry.id)
-
-    const reverted = fx.archive.entries.revertToRevision(entry.id, original.id)
-
-    expect(reverted).toMatchObject({
-      title: 'First light',
-      body: 'The sun came up over the ridge.',
-      folderId: entry.folderId
-    })
-    const revisions = fx.archive.entries.listRevisions(entry.id)
-    expect(revisions).toHaveLength(2)
-    expect(revisions.map((r) => r.title)).toContain('Last light')
-  })
-
-  it('does not snapshot when the current content equals the target', () => {
-    const entry = fx.archive.entries.create(fullEntry())
-    fx.archive.entries.update(entry.id, fullEntry({ title: 'Last light' }))
-    const [original] = fx.archive.entries.listRevisions(entry.id)
-    fx.archive.entries.revertToRevision(entry.id, original.id)
-    expect(fx.archive.entries.listRevisions(entry.id)).toHaveLength(2)
-
-    fx.archive.entries.revertToRevision(entry.id, original.id)
-
-    expect(fx.archive.entries.listRevisions(entry.id)).toHaveLength(2)
-  })
-
-  it('a missing revision changes nothing', () => {
-    const entry = fx.archive.entries.create(fullEntry())
-
-    expect(() => fx.archive.entries.revertToRevision(entry.id, 999)).toThrow()
-
-    expect(fx.archive.entries.get(entry.id)).toEqual(entry)
-    expect(fx.archive.entries.listRevisions(entry.id)).toEqual([])
   })
 })
 

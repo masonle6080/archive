@@ -329,6 +329,85 @@
     @apply min-w-0 text-label;
   }
 
+  /* A push button (NSButton, rounded bezel). The default button of a sheet
+     or banner is filled with the accent color, and Return presses it. */
+  .push-button {
+    @apply flex h-[22px] items-center justify-center rounded-sm bg-content px-2.5 text-[13px] text-label;
+    min-width: 64px;
+    box-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.16),
+      0 0.5px 1.5px rgba(0, 0, 0, 0.12);
+  }
+  .dark .push-button {
+    background: rgba(255, 255, 255, 0.2);
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
+  }
+  .push-button:active:not(:disabled) {
+    filter: brightness(0.92);
+  }
+  .push-button:disabled {
+    @apply text-label-3;
+  }
+  .push-button.is-default:not(:disabled) {
+    @apply bg-accent text-white;
+    box-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.2);
+  }
+
+  /* A text field (NSTextField, rounded bezel). */
+  .text-field {
+    @apply h-[22px] w-full rounded-sm bg-content px-1.5 text-[13px] text-label placeholder:text-label-3;
+    box-shadow: inset 0 0 0 0.5px var(--label-4), inset 0 0.5px 1px rgba(0, 0, 0, 0.08);
+  }
+  .dark .text-field {
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .text-field:focus-visible {
+    outline: 3px solid rgb(var(--accent) / 0.5);
+    outline-offset: 0;
+    border-radius: 6px;
+  }
+
+  /* A document-modal sheet: it slides down from under the toolbar, centered
+     on the window, and blocks the window until it closes. */
+  .sheet {
+    @apply rounded-xl bg-content text-label;
+    box-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.12),
+      0 16px 48px rgba(0, 0, 0, 0.24);
+    animation: sheet-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+  .dark .sheet {
+    @apply bg-[#2c2c2e];
+    box-shadow:
+      0 0 0 0.5px rgba(255, 255, 255, 0.12),
+      0 16px 48px rgba(0, 0, 0, 0.5);
+  }
+  @keyframes sheet-in {
+    from {
+      transform: translateY(-24px);
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sheet {
+      animation: none;
+    }
+  }
+
+  /* A row of the inspector's History list. */
+  .history-row {
+    @apply flex w-full flex-col items-start rounded-sm px-2 py-1.5 text-left;
+  }
+  .history-row:hover:not(.is-selected) {
+    @apply bg-fill-3;
+  }
+  .history-row.is-selected {
+    @apply bg-accent text-white;
+  }
+  .history-row.is-selected * {
+    @apply text-white;
+  }
+
   .popover-row {
     @apply flex h-[24px] w-full items-center gap-1 rounded-sm px-1.5 text-[13px] text-label;
   }

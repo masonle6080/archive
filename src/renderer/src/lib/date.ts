@@ -68,3 +68,18 @@ export function formatLongDate(date: Date): string {
     minute: '2-digit'
   })
 }
+
+/** A snapshot's date in the History list: Today, Yesterday, a weekday, or a date, with the time. */
+export function formatHistoryDate(date: Date, now: Date = new Date()): string {
+  const days = daysAgo(date, now)
+  const time = date.toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' })
+  const day =
+    days === 0
+      ? 'Today'
+      : days === 1
+        ? 'Yesterday'
+        : days < 7
+          ? date.toLocaleDateString(LOCALE, { weekday: 'long' })
+          : date.toLocaleDateString(LOCALE, { month: 'long', day: 'numeric', year: 'numeric' })
+  return `${day}, ${time}`
+}

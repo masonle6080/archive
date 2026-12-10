@@ -32,7 +32,41 @@ import { moveDataFolder } from './data-folder'
 
 const iconPath = join(__dirname, '../../build/icon.png')
 
-function createWindow(mediaBaseUrl: string): BrowserWindow {
+// How long a closing window or a quitting app waits for the renderer to save.
+const FLUSH_TIMEOUT_MS = 2000
+
+// Asks a window's renderer to save every pending edit (the entry body and the
+// brainstorm), and resolves when it reports back, or after a short timeout
+// so a hung renderer cannot block quit.
+function flushWindow(win: BrowserWindow): Promise<void> {
+  if (win.isDestroyed() || win.webContents.isDestroyed()) return Promise.resolve()
+  const id = randomUUID()
+  return new Promise<void>((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer)
+      ipcMain.removeListener('app:flushed', onFlushed)
+      resolve()
+    }
+    const onFlushed = (_event: Electron.IpcMainEvent, flushedId: string): void => {
+      if (flushedId === id) done()
+    }
+    const timer = setTimeout(() => {
+      console.warn('[autosave] the renderer did not report its flush in time')
+      done()
+    }, FLUSH_TIMEOUT_MS)
+    ipcMain.on('app:flushed', onFlushed)
+    win.webContents.send('app:flush', id)
+  })
+}
+
+function flushAllWindows(): Promise<void> {
+  return Promise.all(BrowserWindow.getAllWindows().map(flushWindow)).then(() => undefined)
+}
+
+// Set once the renderers have saved for a quit; the quit then goes ahead.
+let readyToQuit = false
+
+function createWindow(mediaBaseUrl: string, onFlushed: () => void): BrowserWindow {
   const mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
@@ -58,6 +92,19 @@ function createWindow(mediaBaseUrl: string): BrowserWindow {
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
+  })
+
+  // Closing the window (Cmd+W) leaves the open entry: save first, then end
+  // the editing sessions. A quit has already saved, so it closes at once.
+  let readyToClose = false
+  mainWindow.on('close', (event) => {
+    if (readyToClose || readyToQuit) return
+    event.preventDefault()
+    void flushWindow(mainWindow).then(() => {
+      onFlushed()
+      readyToClose = true
+      mainWindow.close()
+    })
   })
 
   // A file dropped outside the editor would replace the page. Links open in
@@ -155,6 +202,18 @@ function buildMenu(): void {
           label: 'New Entry',
           accelerator: 'CmdOrCtrl+N',
           click: () => send('menu:new-entry')
+        },
+        { type: 'separator' as const },
+        // Autosave saves on its own; Save only flushes the pending save.
+        {
+          label: 'Save',
+          accelerator: 'CmdOrCtrl+S',
+          click: () => send('menu:save')
+        },
+        {
+          label: 'Create Checkpoint…',
+          accelerator: 'CmdOrCtrl+Shift+S',
+          click: () => send('menu:checkpoint')
         },
         { type: 'separator' as const },
         isMac ? { role: 'close' as const } : { role: 'quit' as const }
@@ -305,6 +364,34 @@ app.whenReady().then(async () => {
     return
   }
 
+  // History upkeep at launch: end any editing session a crash left open,
+  // then thin old snapshots. While the app runs, end idle sessions each
+  // minute, and prune again once a day.
+  archive.entries.endAllSessions()
+  archive.entries.pruneSnapshots()
+  let lastPrune = Date.now()
+  const upkeep = setInterval(() => {
+    archive.entries.endIdleSessions()
+    if (Date.now() - lastPrune >= 24 * 60 * 60 * 1000) {
+      lastPrune = Date.now()
+      archive.entries.pruneSnapshots()
+    }
+  }, 60 * 1000)
+
+  // Quit (Cmd+Q, the Dock, logout): hold the quit until each renderer saves
+  // its pending edits, then end the editing sessions and quit for real.
+  app.on('before-quit', (event) => {
+    if (readyToQuit) return
+    event.preventDefault()
+    void flushAllWindows().then(() => {
+      archive.entries.endAllSessions()
+      clearInterval(upkeep)
+      readyToQuit = true
+      app.quit()
+    })
+  })
+  const endSessions = (): void => archive.entries.endAllSessions()
+
   const mediaServer = await startMediaServer(archive.media.serve)
   app.on('will-quit', () => void mediaServer.close())
 
@@ -321,6 +408,10 @@ app.whenReady().then(async () => {
   ipcMain.handle('entries:create', (_event, input: EntryInput) => archive.entries.create(input))
   ipcMain.handle('entries:updateContent', (_event, id: number, content: EntryContent) =>
     archive.entries.updateContent(id, content)
+  )
+  ipcMain.handle('entries:endSession', (_event, id: number) => archive.entries.endSession(id))
+  ipcMain.handle('entries:createCheckpoint', (_event, id: number, name: string) =>
+    archive.entries.createCheckpoint(id, name)
   )
   ipcMain.handle('entries:moveToFolder', (_event, id: number, folderId: number | null) =>
     archive.entries.moveToFolder(id, folderId)
@@ -415,10 +506,10 @@ app.whenReady().then(async () => {
   })
 
   buildMenu()
-  createWindow(mediaServer.baseUrl)
+  createWindow(mediaServer.baseUrl, endSessions)
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow(mediaServer.baseUrl)
+    if (BrowserWindow.getAllWindows().length === 0) createWindow(mediaServer.baseUrl, endSessions)
   })
 })
 

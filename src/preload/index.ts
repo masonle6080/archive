@@ -22,7 +22,13 @@ import type {
 const mediaBaseUrl =
   process.argv.find((arg) => arg.startsWith('--media-base-url='))?.slice('--media-base-url='.length) ?? ''
 
-const MENU_CHANNELS = ['menu:new-entry', 'menu:toggle-focus', 'menu:toggle-inspector'] as const
+const MENU_CHANNELS = [
+  'menu:new-entry',
+  'menu:toggle-focus',
+  'menu:toggle-inspector',
+  'menu:save',
+  'menu:checkpoint'
+] as const
 type MenuChannel = (typeof MENU_CHANNELS)[number]
 
 const api = {
@@ -36,6 +42,10 @@ const api = {
     /** Saves the title and body only; the brainstorm and folder stay as stored. */
     updateContent: (id: number, content: EntryContent): Promise<Entry> =>
       ipcRenderer.invoke('entries:updateContent', id, content),
+    /** Ends the entry's editing session: one snapshot if the text changed. */
+    endSession: (id: number): Promise<void> => ipcRenderer.invoke('entries:endSession', id),
+    createCheckpoint: (id: number, name: string): Promise<Revision> =>
+      ipcRenderer.invoke('entries:createCheckpoint', id, name),
     /** Moves an entry to a folder, or out of every folder with null. */
     moveToFolder: (id: number, folderId: number | null): Promise<void> =>
       ipcRenderer.invoke('entries:moveToFolder', id, folderId),
@@ -83,6 +93,19 @@ const api = {
     ipcRenderer.invoke('menu:popup', items),
   /** Shows a native confirmation sheet; resolves to true when confirmed. */
   confirm: (options: ConfirmOptions): Promise<boolean> => ipcRenderer.invoke('dialog:confirm', options),
+  /**
+   * Runs `flush` when the main process asks for every pending edit to be
+   * saved (before the window closes or the app quits), then reports back.
+   */
+  onFlushRequest: (flush: () => Promise<void>): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, id: string): void => {
+      flush()
+        .catch((error) => console.error('Flush failed:', error))
+        .finally(() => ipcRenderer.send('app:flushed', id))
+    }
+    ipcRenderer.on('app:flush', listener)
+    return () => ipcRenderer.removeListener('app:flush', listener)
+  },
   onMenu: (channel: MenuChannel, callback: () => void): (() => void) => {
     if (!MENU_CHANNELS.includes(channel)) throw new Error(`Unknown menu channel: ${channel}`)
     const listener = (): void => callback()

@@ -4,6 +4,8 @@ import { Sidebar } from '@renderer/components/Sidebar'
 import { EntryList, entryItems, type ListItem } from '@renderer/components/EntryList'
 import { EditorPane } from '@renderer/components/EditorPane'
 import { Inspector } from '@renderer/components/Inspector'
+import { CheckpointSheet } from '@renderer/components/CheckpointSheet'
+import { flushAll } from '@renderer/lib/flush'
 import { SidebarLeftIcon } from '@renderer/components/icons'
 import { followAppearance } from '@renderer/lib/appearance'
 import { dateGroupLabel, parseDbDate } from '@renderer/lib/date'
@@ -52,7 +54,25 @@ function App(): JSX.Element {
   // Null until the saved state is read, so the first load never writes it back.
   const [inspectorOpen, setInspectorOpen] = useState<boolean | null>(null)
 
+  const [checkpointOpen, setCheckpointOpen] = useState(false)
+  // A snapshot of the open entry shown read-only in the editor area.
+  const [previewRevisionId, setPreviewRevisionId] = useState<number | null>(null)
+
   const refresh = useCallback(() => setRefreshToken((t) => t + 1), [])
+
+  // Autosave flushes: Cmd+S (File → Save) saves now and does nothing else;
+  // so does the window losing focus. Before the window closes or the app
+  // quits, the main process asks, and waits for the answer.
+  useEffect(() => window.api.onMenu('menu:save', () => void flushAll()), [])
+  useEffect(() => window.api.onFlushRequest(flushAll), [])
+  useEffect(() => {
+    const onBlur = (): void => void flushAll()
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [])
+
+  // A preview belongs to one entry: opening another entry ends it.
+  useEffect(() => setPreviewRevisionId(null), [selectedId])
 
   useEffect(() => followAppearance(), [])
 
@@ -175,6 +195,24 @@ function App(): JSX.Element {
   }
 
   const isEntryList = selection.kind !== 'thoughts'
+  const openEntryId = isEntryList ? selectedId : null
+
+  // File → Create Checkpoint… (Shift+Cmd+S) and the toolbar button open the
+  // sheet when an entry that can change is open.
+  const openCheckpointSheet = useCallback(() => {
+    if (openEntryId === null || selection.kind === 'trash') return
+    setCheckpointOpen(true)
+  }, [openEntryId, selection.kind])
+  useEffect(() => window.api.onMenu('menu:checkpoint', openCheckpointSheet), [openCheckpointSheet])
+
+  async function createCheckpoint(name: string): Promise<void> {
+    if (openEntryId === null) return
+    // The checkpoint keeps what is on screen, so save it first.
+    await flushAll()
+    await window.api.entries.createCheckpoint(openEntryId, name)
+    setCheckpointOpen(false)
+    refresh()
+  }
   const canSort = selection.kind === 'all' || selection.kind === 'folder'
 
   return (
@@ -224,20 +262,28 @@ function App(): JSX.Element {
         />
       )}
       <EditorPane
-        entryId={isEntryList ? selectedId : null}
+        entryId={openEntryId}
         refreshToken={refreshToken}
         onSaved={refresh}
         insetForTrafficLights={focusMode}
         inspectorOpen={!!inspectorOpen && !focusMode}
         onToggleInspector={focusMode ? undefined : toggleInspector}
+        onCreateCheckpoint={openCheckpointSheet}
+        previewRevisionId={previewRevisionId}
+        onEndPreview={() => setPreviewRevisionId(null)}
       />
       {inspectorOpen && !focusMode && (
         <Inspector
-          entryId={isEntryList ? selectedId : null}
+          entryId={openEntryId}
           folders={folders}
           refreshToken={refreshToken}
           onFolderChanged={refresh}
+          previewRevisionId={previewRevisionId}
+          onPreview={setPreviewRevisionId}
         />
+      )}
+      {checkpointOpen && (
+        <CheckpointSheet onCreate={createCheckpoint} onCancel={() => setCheckpointOpen(false)} />
       )}
     </div>
   )

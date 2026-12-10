@@ -11,18 +11,10 @@ import type {
   Thought
 } from '../shared/types'
 import { previewLine } from '../shared/preview'
+import { createHistory, sqlTime, type Clock } from './history'
 
 /** An entry's content: everything a revision captures. */
 type Content = Pick<EntryInput, 'title' | 'body' | 'brainstorm'>
-
-function contentChanged(current: Content, next: Content): boolean {
-  // An empty brainstorm and a missing one count as equal.
-  return (
-    current.title !== next.title ||
-    current.body !== next.body ||
-    (current.brainstorm ?? '') !== (next.brainstorm ?? '')
-  )
-}
 
 interface EntryRow {
   id: number
@@ -59,9 +51,24 @@ export interface EntryStore {
   update(id: number, input: EntryInput): Entry
   /**
    * Saves the title and body only: the editor's save. The stored brainstorm
-   * and folder stay, so a save cannot overwrite them with stale values.
+   * and folder stay, so a save cannot overwrite them with stale values. A
+   * save creates no revision: it starts or continues an editing session
+   * (see history.ts). A save with no change writes nothing.
    */
   updateContent(id: number, content: EntryContent): Entry
+  /** Ends the entry's editing session: one `auto` snapshot if the text changed. */
+  endSession(entryId: number): void
+  /** Ends every session with no save in the last 10 minutes. */
+  endIdleSessions(): void
+  /** Ends every open session: at quit, and at launch after a crash. */
+  endAllSessions(): void
+  /** Stores the current title and body as a named checkpoint. */
+  createCheckpoint(entryId: number, name: string): Revision
+  /**
+   * Thins `auto` snapshots older than 30 days to the last one per day.
+   * Checkpoints stay. Returns the number removed.
+   */
+  pruneSnapshots(): number
   /** Saves the brainstorm. It creates no revision and keeps the date modified. */
   updateBrainstorm(id: number, text: string): void
   /** Moves an entry to a folder, or out of every folder with null. No revision. */
@@ -74,6 +81,10 @@ export interface EntryStore {
   delete(id: number): void
   listRevisions(entryId: number): Revision[]
   getRevision(entryId: number, revisionId: number): RevisionDetail | null
+  /**
+   * Restores a revision's title and body. It ends the open session, then
+   * snapshots the current content, so the restore can be undone.
+   */
   revertToRevision(entryId: number, revisionId: number): Entry
   listFolders(): Folder[]
   createFolder(name: string): Folder
@@ -92,7 +103,11 @@ export interface EntryStore {
 // transaction. The store never deletes files: after each of those commits it
 // calls `sweep`, which lets the media library free unreferenced files. A sweep
 // failure is logged and never fails the committed write.
-export function createEntryStore(db: Database.Database, sweep: () => void): EntryStore {
+export function createEntryStore(
+  db: Database.Database,
+  sweep: () => void,
+  clock: Clock = () => new Date()
+): EntryStore {
   const ENTRY_COLUMNS = `id, folder_id, title, body, brainstorm, created_at, updated_at, deleted_at`
 
   function toSummary(row: EntryRow): EntrySummary {
@@ -159,25 +174,21 @@ export function createEntryStore(db: Database.Database, sweep: () => void): Entr
     return entry
   }
 
-  function snapshotRevision(entryId: number, content: Content): void {
-    db.prepare(
-      `INSERT INTO revision (entry_id, kind, title, body, brainstorm) VALUES (?, 'auto', ?, ?, ?)`
-    ).run(entryId, content.title, content.body, content.brainstorm)
-  }
+  const history = createHistory(db, clock, get)
 
-  // The one content-write path for update and revert. Call it inside a
-  // transaction. Snapshots the current content when the new content differs.
+  // The one content-write path for update, save, and restore. Call it inside
+  // a transaction. It writes the entry only; revisions are history's job.
   function writeContent(entryId: number, content: Content, folderId?: number | null): void {
     const current = getExisting(entryId)
-    if (contentChanged(current, content)) snapshotRevision(entryId, current)
     db.prepare(
-      `UPDATE entry SET title = ?, body = ?, brainstorm = ?, folder_id = ?, updated_at = datetime('now')
+      `UPDATE entry SET title = ?, body = ?, brainstorm = ?, folder_id = ?, updated_at = ?
        WHERE id = ?`
     ).run(
       content.title,
       content.body,
       content.brainstorm,
       folderId === undefined ? current.folderId : folderId,
+      sqlTime(clock()),
       entryId
     )
   }
@@ -210,12 +221,29 @@ export function createEntryStore(db: Database.Database, sweep: () => void): Entr
   }
 
   function updateContent(id: number, content: EntryContent): Entry {
-    db.transaction(() => {
+    const changed = db.transaction(() => {
       const current = getExisting(id)
+      if (current.title === content.title && current.body === content.body) return false
+      history.noteSave(current)
       writeContent(id, { title: content.title, body: content.body, brainstorm: current.brainstorm })
+      return true
     })()
-    sweepAfterCommit()
+    if (changed) sweepAfterCommit()
     return getExisting(id)
+  }
+
+  function createCheckpoint(entryId: number, name: string): Revision {
+    const trimmed = name.trim()
+    if (!trimmed) throw new Error('A checkpoint needs a name')
+    const id = history.snapshot(getExisting(entryId), 'checkpoint', trimmed)
+    return listRevisions(entryId).find((r) => r.id === id) as Revision
+  }
+
+  function pruneSnapshots(): number {
+    const removed = history.pruneSnapshots()
+    // A pruned snapshot may have been the last body to name a media file.
+    if (removed > 0) sweepAfterCommit()
+    return removed
   }
 
   function moveToFolder(id: number, folderId: number | null): void {
@@ -227,9 +255,13 @@ export function createEntryStore(db: Database.Database, sweep: () => void): Entr
     db.transaction(() => {
       const revision = getRevision(entryId, revisionId)
       if (!revision) throw new Error('Revision not found')
-      // writeContent snapshots the pre-revert content only when it differs
-      // from the target, so a revert can itself be undone.
-      writeContent(entryId, revision)
+      // End the session first, so its snapshot is kept. Then snapshot the
+      // current content, so the restore can be undone.
+      history.endSession(entryId)
+      const current = getExisting(entryId)
+      if (current.title === revision.title && current.body === revision.body) return
+      history.snapshot(current, 'auto', null)
+      writeContent(entryId, { title: revision.title, body: revision.body, brainstorm: current.brainstorm })
     })()
     sweepAfterCommit()
     return getExisting(entryId)
@@ -353,6 +385,11 @@ export function createEntryStore(db: Database.Database, sweep: () => void): Entr
     create,
     update,
     updateContent,
+    endSession: history.endSession,
+    endIdleSessions: history.endIdleSessions,
+    endAllSessions: history.endAllSessions,
+    createCheckpoint,
+    pruneSnapshots,
     updateBrainstorm,
     moveToFolder,
     trash,

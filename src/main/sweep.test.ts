@@ -70,6 +70,7 @@ describe('reference rule', () => {
   it('keeps an image named only in a revision body, and frees it when the entry is deleted', () => {
     const photo = importImage()
     const entry = fx.archive.entries.create(entryInput({ body: imageMarkdown(photo) }))
+    fx.archive.entries.createCheckpoint(entry.id, 'With the photo')
 
     fx.archive.entries.update(entry.id, entryInput({ body: 'The photo is gone from the text.' }))
 
@@ -126,8 +127,8 @@ describe('when sweep runs', () => {
 
   it('runs after create, update, revert, and delete commit', () => {
     const entry = fx.archive.entries.create(entryInput({ title: 'One' }))
+    const revision = fx.archive.entries.createCheckpoint(entry.id, 'One')
     fx.archive.entries.update(entry.id, entryInput({ title: 'Two' }))
-    const [revision] = fx.archive.entries.listRevisions(entry.id)
 
     const steps: Array<() => void> = [
       () => fx.archive.entries.create(entryInput({ title: 'Second' })),
@@ -156,8 +157,8 @@ describe('when sweep runs', () => {
   it('a failed sweep does not fail a committed create, update, revert, or delete', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const entry = fx.archive.entries.create(entryInput({ title: 'One' }))
+    const revision = fx.archive.entries.createCheckpoint(entry.id, 'One')
     fx.archive.entries.update(entry.id, entryInput({ title: 'Two' }))
-    const [revision] = fx.archive.entries.listRevisions(entry.id)
     // With the media folder gone, every sweep fails to read it.
     rmSync(fx.mediaDir, { recursive: true, force: true })
 

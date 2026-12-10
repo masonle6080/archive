@@ -3,6 +3,7 @@ import Database from 'better-sqlite3'
 import { createEntryStore, type EntryStore } from './entry-store'
 import { createMediaLibrary, type MediaLibrary } from './media'
 import { upgradeSchema } from './schema'
+import type { Clock } from './history'
 
 export interface ArchiveInputs {
   /** An open SQLite handle, or a path to open (`:memory:` works). */
@@ -11,6 +12,8 @@ export interface ArchiveInputs {
   mediaDir: string
   /** The ffmpeg executable used to remux imported videos, if any. */
   ffmpegPath?: string | null
+  /** The current time, for history dates. Tests inject one. */
+  clock?: Clock
 }
 
 export interface Archive {
@@ -31,7 +34,12 @@ function backupBeforeMigration(database: Database.Database): void {
 }
 
 // The one seam into the archive: the app and the tests both open it here.
-export function openArchive({ db, mediaDir, ffmpegPath = null }: ArchiveInputs): Archive {
+export function openArchive({
+  db,
+  mediaDir,
+  ffmpegPath = null,
+  clock = () => new Date()
+}: ArchiveInputs): Archive {
   mkdirSync(mediaDir, { recursive: true })
 
   const database = typeof db === 'string' ? new Database(db) : db
@@ -50,7 +58,7 @@ export function openArchive({ db, mediaDir, ffmpegPath = null }: ArchiveInputs):
   media.sweep()
 
   return {
-    entries: createEntryStore(database, media.sweep),
+    entries: createEntryStore(database, media.sweep, clock),
     media,
     close: () => database.close()
   }

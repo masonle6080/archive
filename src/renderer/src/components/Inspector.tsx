@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Entry, Folder } from '../../../shared/types'
+import type { Entry, Folder, Revision } from '../../../shared/types'
 import { textStats } from '../../../shared/text-stats'
-import { formatLongDate, parseDbDate } from '@renderer/lib/date'
-import { ChevronUpDownIcon } from '@renderer/components/icons'
+import { formatHistoryDate, formatLongDate, parseDbDate } from '@renderer/lib/date'
+import { registerFlush } from '@renderer/lib/flush'
+import { BookmarkIcon, ChevronUpDownIcon } from '@renderer/components/icons'
 
 type Tab = 'brainstorm' | 'info' | 'history'
 
@@ -20,20 +21,26 @@ function storedTab(): Tab {
   return value === 'info' || value === 'history' ? value : 'brainstorm'
 }
 
-// The right pane: Brainstorm, Info, and History (#13) for the open entry.
+// The right pane: Brainstorm, Info, and History for the open entry.
 // Every tab stays mounted and only the selected one shows, so a pending
 // brainstorm save is not lost when the user switches tabs.
 export function Inspector({
   entryId,
   folders,
   refreshToken,
-  onFolderChanged
+  onFolderChanged,
+  previewRevisionId,
+  onPreview
 }: {
   entryId: number | null
   folders: Folder[]
   refreshToken: number
   /** The entry moved to another folder: the list and sidebar counts change. */
   onFolderChanged: () => void
+  /** The snapshot shown in the editor area, if any. */
+  previewRevisionId: number | null
+  /** Shows a snapshot read-only in the editor area, or ends the preview. */
+  onPreview: (revisionId: number | null) => void
 }): JSX.Element {
   const [tab, setTab] = useState<Tab>(storedTab)
   const [entry, setEntry] = useState<Entry | null>(null)
@@ -95,12 +102,17 @@ export function Inspector({
           hidden={tab !== t.id}
           className="min-h-0 flex-1 flex-col overflow-y-auto [&:not([hidden])]:flex"
         >
-          {t.id === 'history' ? (
-            <Placeholder title="No History" detail="Snapshots and checkpoints of this entry appear here." />
-          ) : !shown ? (
+          {!shown ? (
             entryId === null && <Placeholder title="No Entry Selected" />
           ) : t.id === 'brainstorm' ? (
             <BrainstormField key={shown.id} entry={shown} onSaved={onBrainstormSaved} />
+          ) : t.id === 'history' ? (
+            <HistoryPanel
+              entryId={shown.id}
+              refreshToken={refreshToken}
+              selectedId={previewRevisionId}
+              onSelect={onPreview}
+            />
           ) : (
             <InfoPanel entry={shown} folders={folders} onFolderChanged={onFolderChanged} />
           )}
@@ -139,7 +151,7 @@ function BrainstormField({
   const id = entry.id
   const editable = !entry.deletedAt
 
-  const flush = useCallback(() => {
+  const flush = useCallback(async () => {
     if (timer.current) clearTimeout(timer.current)
     timer.current = null
     const next = pending.current
@@ -147,16 +159,18 @@ function BrainstormField({
     if (next === null || next === saved.current) return
     saved.current = next
     onSavedRef.current(id, next)
-    void window.api.entries.updateBrainstorm(id, next)
+    await window.api.entries.updateBrainstorm(id, next)
   }, [id])
 
-  useEffect(() => () => flush(), [flush])
+  // Cmd+S, window blur, close, and quit flush the brainstorm too.
+  useEffect(() => registerFlush(flush), [flush])
+  useEffect(() => () => void flush(), [flush])
 
   function change(value: string): void {
     setText(value)
     pending.current = value
     if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(flush, BRAINSTORM_SAVE_DELAY_MS)
+    timer.current = setTimeout(() => void flush(), BRAINSTORM_SAVE_DELAY_MS)
   }
 
   return (
@@ -164,12 +178,82 @@ function BrainstormField({
       value={text}
       readOnly={!editable}
       onChange={(e) => change(e.target.value)}
-      onBlur={flush}
+      onBlur={() => void flush()}
       placeholder="Notes, ideas, an outline…"
       aria-label="Brainstorm"
       spellCheck
       className="min-h-0 w-full flex-1 resize-none bg-transparent px-4 pb-4 pt-1 text-[13px] leading-[1.5] text-label placeholder:text-label-3"
     />
+  )
+}
+
+// Snapshots and checkpoints, newest first. A checkpoint shows its name and a
+// bookmark; an auto snapshot shows its date. Selecting one previews it in
+// the editor area, where Restore is.
+function HistoryPanel({
+  entryId,
+  refreshToken,
+  selectedId,
+  onSelect
+}: {
+  entryId: number
+  refreshToken: number
+  selectedId: number | null
+  onSelect: (revisionId: number | null) => void
+}): JSX.Element {
+  const [revisions, setRevisions] = useState<Revision[] | null>(null)
+
+  useEffect(() => {
+    let current = true
+    window.api.entries.listRevisions(entryId).then((list) => current && setRevisions(list))
+    return () => {
+      current = false
+    }
+  }, [entryId, refreshToken])
+
+  if (!revisions) return <></>
+  if (revisions.length === 0) {
+    return (
+      <Placeholder
+        title="No History"
+        detail="A snapshot is kept each time you finish editing. Create a checkpoint with ⇧⌘S."
+      />
+    )
+  }
+
+  return (
+    <ul className="px-2 pb-3 pt-1" aria-label="History">
+      {revisions.map((r) => {
+        const selected = r.id === selectedId
+        const date = formatHistoryDate(parseDbDate(r.createdAt))
+        return (
+          <li key={r.id}>
+            <button
+              type="button"
+              aria-pressed={selected}
+              aria-label={r.kind === 'checkpoint' ? `Checkpoint ${r.name}, ${date}` : `Snapshot, ${date}`}
+              onClick={() => onSelect(selected ? null : r.id)}
+              className={['history-row', selected ? 'is-selected' : ''].join(' ')}
+            >
+              {r.kind === 'checkpoint' ? (
+                <>
+                  <span className="flex w-full min-w-0 items-center gap-1.5 text-[13px] font-medium text-label">
+                    <BookmarkIcon size={13} className="flex-none text-accent" />
+                    <span className="truncate">{r.name}</span>
+                  </span>
+                  <span className="pl-[19px] text-[11px] text-label-2">{date}</span>
+                </>
+              ) : (
+                <>
+                  <span className="text-[13px] text-label">{date}</span>
+                  <span className="w-full truncate text-[11px] text-label-2">{r.title || 'Untitled'}</span>
+                </>
+              )}
+            </button>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 

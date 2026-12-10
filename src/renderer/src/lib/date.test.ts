@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dateGroupLabel, formatListDate, groupByDate, parseDbDate } from './date'
+import { dateGroupLabel, formatHistoryDate, formatListDate, groupByDate, parseDbDate } from './date'
 
 // A fixed local "now": Thursday, December 10, 2026, 15:00.
 const now = new Date(2026, 11, 10, 15, 0, 0)
@@ -82,5 +82,20 @@ describe('formatListDate', () => {
 
   it('shows a short numeric date for older dates', () => {
     expect(formatListDate(local(2026, 11, 2), now)).toBe('11/2/26')
+  })
+})
+
+describe('formatHistoryDate', () => {
+  it('names today and yesterday, with the time', () => {
+    expect(formatHistoryDate(new Date(2026, 11, 10, 9, 5), now)).toBe('Today, 9:05 AM')
+    expect(formatHistoryDate(new Date(2026, 11, 9, 21, 30), now)).toBe('Yesterday, 9:30 PM')
+  })
+
+  it('names the weekday within the last week', () => {
+    expect(formatHistoryDate(new Date(2026, 11, 7, 14, 0), now)).toBe('Monday, 2:00 PM')
+  })
+
+  it('gives the full date after that', () => {
+    expect(formatHistoryDate(new Date(2026, 10, 2, 8, 15), now)).toBe('November 2, 2026, 8:15 AM')
   })
 })

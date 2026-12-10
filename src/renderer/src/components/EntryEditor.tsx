@@ -9,7 +9,7 @@ import { contentExtensions } from '@renderer/editor/schema'
 import { markdownSchema, parseMarkdown } from '@renderer/editor/markdown'
 import { ImageView, VideoView, dropPosition, insertFiles, mediaFiles } from '@renderer/editor/media-views'
 import { INLINE_STYLES, LINK_SHORTCUT, normalizeHref } from '@renderer/editor/format'
-import { useEntrySave } from '@renderer/editor/use-entry-save'
+import { useEntrySave, type SaveStatus } from '@renderer/editor/use-entry-save'
 import { LinkIcon } from '@renderer/components/icons'
 
 /** Opens the link field for the selection, or for the link at the cursor. */
@@ -21,15 +21,18 @@ export function EntryEditor({
   entry,
   onSaved,
   onEditor,
-  onLinkEditor
+  onLinkEditor,
+  onStatus
 }: {
   entry: Entry
   onSaved: (entry: Entry) => void
+  /** The autosave state, for the toolbar's quiet Saved / Editing label. */
+  onStatus: (status: SaveStatus) => void
   /** The editor, for the toolbar's Format popover; null when it goes away. */
   onEditor: (editor: Editor | null) => void
   onLinkEditor: (open: OpenLinkEditor | null) => void
 }): JSX.Element {
-  const save = useEntrySave(entry, onSaved)
+  const save = useEntrySave(entry, onSaved, onStatus)
   const [title, setTitle] = useState(entry.title)
   const titleRef = useRef(entry.title)
   const titleField = useRef<HTMLTextAreaElement>(null)

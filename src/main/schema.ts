@@ -7,10 +7,11 @@ import type Database from 'better-sqlite3'
 //   media, post_revision), whose columns earlier versions added ad hoc.
 // - 1: entries in folders, media inline in the body, trash, revision kinds,
 //   and thoughts.
+// - 2: open editing sessions (edit_session), so a session survives a crash.
 //
 // `upgradeSchema` brings any database to the current version.
 
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
 
 const SCHEMA_V1 = `
 CREATE TABLE folder (
@@ -56,6 +57,19 @@ CREATE INDEX idx_entry_folder_id ON entry(folder_id);
 CREATE INDEX idx_revision_entry_id ON revision(entry_id, created_at DESC);
 `
 
+// An editing session that has not ended: the entry's title and body as they
+// were when the session started, and when the user last saved. At most one
+// per entry. See history.ts.
+const SCHEMA_V2 = `
+CREATE TABLE edit_session (
+  entry_id     INTEGER PRIMARY KEY REFERENCES entry(id) ON DELETE CASCADE,
+  title        TEXT NOT NULL,
+  body         TEXT NOT NULL,
+  started_at   TEXT NOT NULL,
+  last_edit_at TEXT NOT NULL
+);
+`
+
 export interface UpgradeOptions {
   /** Called before a migration of existing data runs, outside any transaction. */
   backup(): void
@@ -76,9 +90,18 @@ export function upgradeSchema(db: Database.Database, { backup }: UpgradeOptions)
   const version = db.pragma('user_version', { simple: true }) as number
   if (version >= SCHEMA_VERSION) return
 
+  if (version === 1) {
+    db.transaction(() => {
+      db.exec(SCHEMA_V2)
+      db.pragma(`user_version = ${SCHEMA_VERSION}`)
+    })()
+    return
+  }
+
   if (!tableExists(db, 'post')) {
     db.transaction(() => {
       db.exec(SCHEMA_V1)
+      db.exec(SCHEMA_V2)
       db.pragma(`user_version = ${SCHEMA_VERSION}`)
     })()
     return
@@ -93,6 +116,7 @@ export function upgradeSchema(db: Database.Database, { backup }: UpgradeOptions)
     db.transaction(() => {
       addLegacyColumns(db)
       migrateLegacyToV1(db)
+      db.exec(SCHEMA_V2)
       const violations = db.pragma('foreign_key_check') as unknown[]
       if (violations.length > 0) {
         throw new Error(

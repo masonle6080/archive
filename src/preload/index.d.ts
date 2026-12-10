@@ -17,7 +17,12 @@ import type {
   Settings
 } from '../shared/types'
 
-type MenuChannel = 'menu:new-entry' | 'menu:toggle-focus' | 'menu:toggle-inspector'
+type MenuChannel =
+  | 'menu:new-entry'
+  | 'menu:toggle-focus'
+  | 'menu:toggle-inspector'
+  | 'menu:save'
+  | 'menu:checkpoint'
 
 interface Api {
   getVersion: () => Promise<string>
@@ -30,6 +35,10 @@ interface Api {
     create: (input: EntryInput) => Promise<Entry>
     /** Saves the title and body only; the brainstorm and folder stay as stored. */
     updateContent: (id: number, content: EntryContent) => Promise<Entry>
+    /** Ends the entry's editing session: one snapshot if the text changed. */
+    endSession: (id: number) => Promise<void>
+    /** Stores the current title and body as a named checkpoint. */
+    createCheckpoint: (id: number, name: string) => Promise<Revision>
     /** Moves an entry to a folder, or out of every folder with null. */
     moveToFolder: (id: number, folderId: number | null) => Promise<void>
     updateBrainstorm: (id: number, text: string) => Promise<void>
@@ -70,6 +79,8 @@ interface Api {
   popupMenu: (items: PopupMenuItem[]) => Promise<string | null>
   /** Shows a native confirmation sheet; resolves to true when confirmed. */
   confirm: (options: ConfirmOptions) => Promise<boolean>
+  /** Runs `flush` when the main process asks for pending edits to be saved. */
+  onFlushRequest: (flush: () => Promise<void>) => () => void
   onMenu: (channel: MenuChannel, callback: () => void) => () => void
   appearance: {
     get: () => Promise<AppearanceState>
