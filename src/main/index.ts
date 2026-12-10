@@ -15,8 +15,10 @@ import { randomUUID } from 'crypto'
 import { rmSync, writeFileSync } from 'fs'
 import { electronApp, is } from '@electron-toolkit/utils'
 import { getThemeSource, setThemeSource, getSettings, updateSettings } from './settings'
+import { menuTemplate, shortcutGroups } from './menu'
 import type {
   AppearanceState,
+  BodyFont,
   ConfirmOptions,
   EntryContent,
   EntryInput,
@@ -24,7 +26,6 @@ import type {
   LastOpen,
   PopupMenuItem,
   SearchScope,
-  Settings,
   ThemeSource
 } from '../shared/types'
 import { openArchive } from './archive'
@@ -61,8 +62,10 @@ function flushWindow(win: BrowserWindow): Promise<void> {
   })
 }
 
+// Only the main window has edits to save; the Settings window saves each
+// change at once.
 function flushAllWindows(): Promise<void> {
-  return Promise.all(BrowserWindow.getAllWindows().map(flushWindow)).then(() => undefined)
+  return mainWindow ? flushWindow(mainWindow) : Promise.resolve()
 }
 
 // App shortcuts the main process takes before the page sees them; see
@@ -79,8 +82,11 @@ const APP_SHIFT_KEYS: Record<string, string> = {
 // Set once the renderers have saved for a quit; the quit then goes ahead.
 let readyToQuit = false
 
+// The one main window (Archive has one), or null after it closes.
+let mainWindow: BrowserWindow | null = null
+
 function createWindow(mediaBaseUrl: string, onFlushed: () => void): BrowserWindow {
-  const mainWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     width: 1200,
     height: 800,
     minWidth: 900,
@@ -103,46 +109,43 @@ function createWindow(mediaBaseUrl: string, onFlushed: () => void): BrowserWindo
     }
   })
 
-  mainWindow.on('ready-to-show', () => {
-    mainWindow.show()
+  win.on('ready-to-show', () => {
+    win.show()
   })
 
   // Closing the window (Cmd+W) leaves the open entry: save first, then end
   // the editing sessions. A quit has already saved, so it closes at once.
   let readyToClose = false
-  mainWindow.on('close', (event) => {
+  win.on('close', (event) => {
     if (readyToClose || readyToQuit) return
     event.preventDefault()
-    void flushWindow(mainWindow).then(() => {
+    void flushWindow(win).then(() => {
       onFlushed()
       readyToClose = true
-      mainWindow.close()
+      win.close()
     })
   })
 
   // A file dropped outside the editor would replace the page. Links open in
   // the browser through the window open handler instead.
-  mainWindow.webContents.on('will-navigate', (event) => event.preventDefault())
+  win.webContents.on('will-navigate', (event) => event.preventDefault())
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
+  win.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url)
     return { action: 'deny' }
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+    win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+    win.loadFile(join(__dirname, '../renderer/index.html'))
   }
 
-  return mainWindow
-}
-
-// Menu commands go to the focused window; with none (the app is not
-// active), to the main window.
-function send(channel: string): void {
-  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-  win?.webContents.send(channel)
+  mainWindow = win
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null
+  })
+  return win
 }
 
 // The macOS accent color as #rrggbb. getAccentColor returns RRGGBBAA.
@@ -158,11 +161,13 @@ function appearanceState(): AppearanceState {
   return {
     themeSource: nativeTheme.themeSource,
     dark: nativeTheme.shouldUseDarkColors,
-    accent: accentColor()
+    accent: accentColor(),
+    bodyFont: getSettings().bodyFont
   }
 }
 
-// Pushes the theme and accent to every window. macOS reports an accent change
+// Pushes the theme, accent, and body font to every window (the main window
+// and Settings). macOS reports an accent change
 // through a distributed notification; the theme through nativeTheme.
 function broadcastAppearance(): void {
   const state = appearanceState()
@@ -171,157 +176,104 @@ function broadcastAppearance(): void {
   }
 }
 
-// Focus mode hides the sidebar, list, and inspector. The renderer owns the
-// state and reports it, so the View menu item can say Enter or Exit.
-let focusMode = false
-
-// The inspector's open state. The renderer owns it and reports each change;
-// it is saved in settings, so it survives a restart.
-let inspectorOpen = false
-
 function setTheme(source: ThemeSource): void {
   nativeTheme.themeSource = source
   setThemeSource(source)
-  buildMenu()
   broadcastAppearance()
 }
 
+function setBodyFont(bodyFont: BodyFont): void {
+  updateSettings({ bodyFont })
+  broadcastAppearance()
+}
+
+// What the View and Format menus show. The renderer reports each change.
+const menuState = {
+  sidebarHidden: false,
+  inspectorOpen: false,
+  focusMode: false,
+  editorFocused: false
+}
+
+function setMenuState(patch: Partial<typeof menuState>): void {
+  const before = JSON.stringify(menuState)
+  Object.assign(menuState, patch)
+  if (JSON.stringify(menuState) !== before) buildMenu()
+}
+
+// A menu command: Settings and full screen act here; the others go to the
+// main window's renderer. A command chosen while the Settings window is in
+// front brings the main window forward first, except a Format command (the
+// Format items are disabled then).
+function runCommand(id: string): void {
+  if (id === 'settings') {
+    openSettings()
+    return
+  }
+  const win = mainWindow
+  if (!win || win.isDestroyed()) return
+  if (id === 'full-screen') {
+    win.setFullScreen(!win.isFullScreen())
+    return
+  }
+  if (id.startsWith('format:')) {
+    win.webContents.send('menu:format', id.slice('format:'.length))
+    return
+  }
+  if (!win.isFocused()) win.focus()
+  win.webContents.send(`menu:${id}`)
+}
+
 function buildMenu(): void {
-  const isMac = process.platform === 'darwin'
-
-  const template: Electron.MenuItemConstructorOptions[] = [
-    ...(isMac
-      ? [
-          {
-            label: app.name,
-            submenu: [
-              { role: 'about' as const },
-              { type: 'separator' as const },
-              { role: 'services' as const },
-              { type: 'separator' as const },
-              { role: 'hide' as const },
-              { role: 'hideOthers' as const },
-              { role: 'unhide' as const },
-              { type: 'separator' as const },
-              { role: 'quit' as const }
-            ]
-          }
-        ]
-      : []),
-    {
-      label: 'File',
-      submenu: [
-        {
-          label: 'New Entry',
-          accelerator: 'CmdOrCtrl+N',
-          click: () => send('menu:new-entry')
-        },
-        {
-          label: 'New Thought',
-          accelerator: 'CmdOrCtrl+Shift+N',
-          click: () => send('menu:new-thought')
-        },
-        {
-          label: 'Today',
-          accelerator: 'CmdOrCtrl+T',
-          click: () => send('menu:today')
-        },
-        { type: 'separator' as const },
-        // Autosave saves on its own; Save only flushes the pending save.
-        {
-          label: 'Save',
-          accelerator: 'CmdOrCtrl+S',
-          click: () => send('menu:save')
-        },
-        {
-          label: 'Create Checkpoint…',
-          accelerator: 'CmdOrCtrl+Shift+S',
-          click: () => send('menu:checkpoint')
-        },
-        { type: 'separator' as const },
-        isMac ? { role: 'close' as const } : { role: 'quit' as const }
-      ]
-    },
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo' as const },
-        { role: 'redo' as const },
-        { type: 'separator' as const },
-        { role: 'cut' as const },
-        { role: 'copy' as const },
-        { role: 'paste' as const },
-        { role: 'selectAll' as const },
-        { type: 'separator' as const },
-        // Find filters the entry list (#16), also from the editor. Find in
-        // the open entry is not built.
-        {
-          label: 'Find',
-          submenu: [
-            {
-              label: 'Find…',
-              accelerator: 'CmdOrCtrl+F',
-              click: () => send('menu:find')
-            }
-          ]
-        }
-      ]
-    },
-    {
-      label: 'View',
-      submenu: [
-        {
-          label: 'Appearance',
-          submenu: (['system', 'light', 'dark'] as const).map((source) => ({
-            label: source === 'system' ? 'System' : source === 'light' ? 'Light' : 'Dark',
-            type: 'radio' as const,
-            checked: nativeTheme.themeSource === source,
-            click: () => setTheme(source)
-          }))
-        },
-        { type: 'separator' as const },
-        // Shift+Cmd+K is the editor's link field, so Cmd+K stays free.
-        {
-          label: 'Quick Open…',
-          accelerator: 'CmdOrCtrl+K',
-          click: () => send('menu:quick-open')
-        },
-        { type: 'separator' as const },
-        {
-          label: inspectorOpen ? 'Hide Inspector' : 'Show Inspector',
-          accelerator: 'Alt+CmdOrCtrl+I',
-          click: () => send('menu:toggle-inspector')
-        },
-        {
-          label: focusMode ? 'Exit Focus' : 'Enter Focus',
-          accelerator: 'Ctrl+Cmd+F',
-          click: () => send('menu:toggle-focus')
-        },
-        // Ctrl+Cmd+F is Focus, so full screen has no shortcut here; the
-        // green window button and Fn+F still work.
-        {
-          label: 'Toggle Full Screen',
-          click: (_item, win) => {
-            if (win instanceof BrowserWindow) win.setFullScreen(!win.isFullScreen())
-          }
-        },
-        { type: 'separator' as const },
-        { role: 'reload' as const },
-        // Opt+Cmd+I is the inspector, so the developer tools move to Opt+Cmd+J.
-        { role: 'toggleDevTools' as const, accelerator: 'Alt+CmdOrCtrl+J' },
-        { type: 'separator' as const },
-        { role: 'resetZoom' as const },
-        { role: 'zoomIn' as const },
-        { role: 'zoomOut' as const }
-      ]
-    },
-    {
-      label: 'Window',
-      submenu: [{ role: 'minimize' as const }, { role: 'zoom' as const }]
-    }
-  ]
-
+  const template = menuTemplate(
+    { isMac: process.platform === 'darwin', appName: app.name, dev: is.dev, ...menuState },
+    runCommand
+  )
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+// The Settings window: one small window with a General tab. A second
+// Cmd+, brings it forward. It loads the same page with #settings, and the
+// preload gives it only the appearance API (see preload/index.ts).
+let settingsWindow: BrowserWindow | null = null
+
+function openSettings(): void {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.show()
+    settingsWindow.focus()
+    return
+  }
+  const win = new BrowserWindow({
+    width: 480,
+    height: 220,
+    useContentSize: true,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    show: false,
+    title: 'General',
+    titleBarStyle: 'hidden',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e1e' : '#ffffff',
+    icon: nativeImage.createFromPath(iconPath),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: false,
+      additionalArguments: ['--archive-window=settings']
+    }
+  })
+  settingsWindow = win
+  win.on('ready-to-show', () => win.show())
+  win.on('closed', () => {
+    if (settingsWindow === win) settingsWindow = null
+  })
+  win.webContents.on('will-navigate', (event) => event.preventDefault())
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+    win.loadURL(`${process.env['ELECTRON_RENDERER_URL']}#settings`)
+  } else {
+    win.loadFile(join(__dirname, '../renderer/index.html'), { hash: 'settings' })
+  }
 }
 
 // The data folder is ~/Library/Application Support/Archive. Before the rename
@@ -356,7 +308,14 @@ app.whenReady().then(async () => {
   // Restore the user's theme choice before anything paints — nativeTheme
   // doesn't persist this itself across launches.
   nativeTheme.themeSource = getThemeSource()
-  inspectorOpen = getSettings().inspectorOpen
+  menuState.inspectorOpen = getSettings().inspectorOpen
+  // About Archive: the native panel, with the app's version.
+  app.setAboutPanelOptions({
+    applicationName: 'Archive',
+    applicationVersion: app.getVersion(),
+    version: '',
+    iconPath
+  })
 
   nativeTheme.on('updated', broadcastAppearance)
   // Windows and Linux report accent changes here; macOS posts a distributed
@@ -384,7 +343,8 @@ app.whenReady().then(async () => {
       const appKey = command ? keys[input.key.toLowerCase()] : undefined
       if (appKey) {
         event.preventDefault()
-        window.webContents.send(appKey)
+        // From the Settings window too: the command is for the main window.
+        runCommand(appKey.slice('menu:'.length))
         return
       }
       if (is.dev && input.code === 'F12') {
@@ -458,11 +418,10 @@ app.whenReady().then(async () => {
   const mediaServer = await startMediaServer(archive.media.serve)
   app.on('will-quit', () => void mediaServer.close())
 
-  ipcMain.handle('app:getVersion', () => app.getVersion())
   ipcMain.handle('appearance:get', () => appearanceState())
   ipcMain.handle('theme:set', (_event, source: ThemeSource) => setTheme(source))
+  ipcMain.handle('bodyFont:set', (_event, bodyFont: BodyFont) => setBodyFont(bodyFont))
   ipcMain.handle('settings:get', () => getSettings())
-  ipcMain.handle('settings:update', (_event, patch: Partial<Settings>) => updateSettings(patch))
   ipcMain.handle('entries:list', (_event, folderId: number | null, sort?: EntrySort) =>
     archive.entries.list(folderId, sort)
   )
@@ -538,19 +497,22 @@ app.whenReady().then(async () => {
       rmSync(temp, { force: true })
     }
   })
-  ipcMain.handle('view:setFocusMode', (_event, on: boolean) => {
-    focusMode = on
-    buildMenu()
-  })
+  ipcMain.handle('view:setFocusMode', (_event, on: boolean) => setMenuState({ focusMode: on }))
+  ipcMain.handle('view:setSidebarHidden', (_event, hidden: boolean) => setMenuState({ sidebarHidden: hidden }))
+  ipcMain.handle('view:setEditorFocused', (_event, focused: boolean) => setMenuState({ editorFocused: focused }))
+  ipcMain.handle('help:shortcuts', () =>
+    shortcutGroups(
+      menuTemplate({ isMac: process.platform === 'darwin', appName: app.name, dev: false, ...menuState }, () => {})
+    )
+  )
   // The renderer reports the sidebar selection and the open entry on each
   // change; the next launch reopens them.
   ipcMain.handle('view:setLastOpen', (_event, lastOpen: LastOpen) => {
     updateSettings({ lastOpen })
   })
   ipcMain.handle('view:setInspectorOpen', (_event, open: boolean) => {
-    inspectorOpen = open
     updateSettings({ inspectorOpen: open })
-    buildMenu()
+    setMenuState({ inspectorOpen: open })
   })
   // A native menu at the mouse: resolves to the id of the clicked item, or
   // null when the menu closes with no choice.
@@ -599,7 +561,7 @@ app.whenReady().then(async () => {
   createWindow(mediaServer.baseUrl, endSessions)
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow(mediaServer.baseUrl, endSessions)
+    if (!mainWindow) createWindow(mediaServer.baseUrl, endSessions)
   })
 })
 

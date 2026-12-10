@@ -75,7 +75,21 @@ export function Inspector({
       aria-label="Inspector"
     >
       <div className="toolbar justify-center px-3">
-        <div role="tablist" aria-label="Inspector" className="segmented w-full">
+        <div
+          role="tablist"
+          aria-label="Inspector"
+          className="segmented w-full"
+          onKeyDown={(e) => {
+            // Left and Right move between the tabs; only the selected tab is
+            // a tab stop.
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+            e.preventDefault()
+            const index = TABS.findIndex((t) => t.id === tab)
+            const next = TABS[(index + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length]
+            selectTab(next.id)
+            document.getElementById(`inspector-tab-${next.id}`)?.focus()
+          }}
+        >
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -83,6 +97,7 @@ export function Inspector({
               role="tab"
               id={`inspector-tab-${t.id}`}
               aria-selected={tab === t.id}
+              tabIndex={tab === t.id ? 0 : -1}
               aria-controls={`inspector-panel-${t.id}`}
               onClick={() => selectTab(t.id)}
               className={['segmented-item', tab === t.id ? 'is-selected' : ''].join(' ')}

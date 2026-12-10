@@ -6,6 +6,7 @@ import { flushAll } from '@renderer/lib/flush'
 import type { SaveStatus } from '@renderer/editor/use-entry-save'
 import { EntryEditor, type OpenLinkEditor } from '@renderer/components/EntryEditor'
 import { FormatPopover } from '@renderer/components/FormatPopover'
+import { FORMAT_COMMANDS } from '@renderer/editor/format'
 import { RevisionPreview } from '@renderer/components/RevisionPreview'
 import {
   BookmarkIcon,
@@ -105,6 +106,37 @@ export function EditorPane({
   useEffect(() => {
     if (!canFormat) setFormatOpen(false)
   }, [canFormat])
+
+  // The Format menu is enabled while the body editor has the focus: tell
+  // the main process on each change, and when the editor goes away.
+  useEffect(() => {
+    if (!editor) return
+    const report = (): void => void window.api.view.setEditorFocused(editor.isFocused)
+    const onBlur = (): void => void window.api.view.setEditorFocused(false)
+    editor.on('focus', report)
+    editor.on('blur', onBlur)
+    report()
+    return () => {
+      editor.off('focus', report)
+      editor.off('blur', onBlur)
+      void window.api.view.setEditorFocused(false)
+    }
+  }, [editor])
+
+  // Format → <item>: run the command on the body editor, when it has the
+  // focus (the menu item is disabled otherwise).
+  useEffect(
+    () =>
+      window.api.onFormat((id) => {
+        if (!editor || !canFormat || !editor.isFocused) return
+        if (id === 'link') {
+          openLink?.()
+          return
+        }
+        FORMAT_COMMANDS.find((c) => c.id === id)?.run(editor)
+      }),
+    [editor, canFormat, openLink]
+  )
 
   return (
     <section className="relative flex h-full min-w-0 flex-1 flex-col bg-content" aria-label="Editor">

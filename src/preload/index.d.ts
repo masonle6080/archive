@@ -1,6 +1,7 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 import type {
   AppearanceState,
+  BodyFont,
   ConfirmOptions,
   Entry,
   EntryContent,
@@ -14,6 +15,7 @@ import type {
   Revision,
   RevisionDetail,
   SearchScope,
+  ShortcutGroup,
   Thought,
   ThemeSource,
   Settings
@@ -29,9 +31,10 @@ type MenuChannel =
   | 'menu:find'
   | 'menu:quick-open'
   | 'menu:new-thought'
+  | 'menu:toggle-sidebar'
+  | 'menu:help'
 
 interface Api {
-  getVersion: () => Promise<string>
   entries: {
     /** Entries not in the trash, sorted; all of them when `folderId` is null. */
     list: (folderId: number | null, sort?: EntrySort) => Promise<EntrySummary[]>
@@ -98,6 +101,10 @@ interface Api {
   }
   view: {
     setFocusMode: (on: boolean) => Promise<void>
+    /** Tells the main process the sidebar state, for the View menu label. */
+    setSidebarHidden: (hidden: boolean) => Promise<void>
+    /** Tells the main process whether the body editor has the focus, to enable the Format menu. */
+    setEditorFocused: (focused: boolean) => Promise<void>
     /** Tells the main process the inspector state, to save it and label the menu. */
     setInspectorOpen: (open: boolean) => Promise<void>
     /** Saves the sidebar selection and the open entry, for the next launch. */
@@ -110,14 +117,21 @@ interface Api {
   /** Runs `flush` when the main process asks for pending edits to be saved. */
   onFlushRequest: (flush: () => Promise<void>) => () => void
   onMenu: (channel: MenuChannel, callback: () => void) => () => void
+  /** Format → <item>: the editor command id (editor/format.ts), or `link`. */
+  onFormat: (callback: (id: string) => void) => () => void
+  help: {
+    /** Each menu's shortcuts, as the menu bar shows them. */
+    shortcuts: () => Promise<ShortcutGroup[]>
+  }
+  /** The only part of the API the Settings window has. */
   appearance: {
     get: () => Promise<AppearanceState>
     setTheme: (source: ThemeSource) => Promise<void>
+    setBodyFont: (bodyFont: BodyFont) => Promise<void>
     onUpdate: (callback: (state: AppearanceState) => void) => () => void
   }
   settings: {
     get: () => Promise<Settings>
-    update: (patch: Partial<Settings>) => Promise<Settings>
   }
 }
 

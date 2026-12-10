@@ -39,19 +39,31 @@ function reorder(order: Folder[], draggedId: number, target: DropTarget): Folder
   return rest.every((f, i) => f.id === order[i].id) ? null : rest
 }
 
+/** The DOM id of a sidebar item, to move the focus to it. */
+function rowId(selection: SidebarSelection): string {
+  return selection.kind === 'folder' ? `sidebar-folder-${selection.id}` : `sidebar-${selection.kind}`
+}
+
+// One sidebar item: an option of the sidebar's listbox. Only the selected
+// item is a tab stop (a roving tabindex); the arrow keys move between items.
 function SidebarRow({
+  id,
   icon,
   label,
   count,
+  countNoun,
   selected,
   dropHighlight = false,
   onSelect,
   onContextMenu,
   children
 }: {
+  id: string
   icon: React.ReactNode
   label: string
   count?: number
+  /** What the count counts, for VoiceOver: one and several. */
+  countNoun?: [string, string]
   selected: boolean
   /** Entries are dragged over this row, and a drop here would take them. */
   dropHighlight?: boolean
@@ -59,12 +71,22 @@ function SidebarRow({
   onContextMenu?: (e: React.MouseEvent) => void
   children?: React.ReactNode
 }): JSX.Element {
+  const [one, several] = countNoun ?? ['entry', 'entries']
   return (
-    <button
-      type="button"
+    <div
+      id={id}
+      role="option"
+      aria-selected={selected}
+      aria-label={count !== undefined ? `${label}, ${count} ${count === 1 ? one : several}` : label}
+      tabIndex={selected ? 0 : -1}
       onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onSelect()
+        }
+      }}
       onContextMenu={onContextMenu}
-      aria-current={selected ? 'page' : undefined}
       className={[
         'flex h-7 w-full items-center gap-[7px] rounded-sm px-2 text-left',
         dropHighlight ? 'bg-accent text-white' : selected ? 'bg-fill-1' : ''
@@ -79,7 +101,7 @@ function SidebarRow({
           {count}
         </span>
       )}
-    </button>
+    </div>
   )
 }
 
@@ -154,6 +176,32 @@ export function Sidebar({
   useEffect(() => setOrder(folders), [folders])
 
   const is = (s: SidebarSelection): boolean => sameSelection(selection, s)
+
+  // The items in sidebar order, for the arrow keys.
+  const itemOrder: SidebarSelection[] = [
+    { kind: 'today' },
+    { kind: 'all' },
+    { kind: 'thoughts' },
+    ...order.map((f) => ({ kind: 'folder' as const, id: f.id })),
+    { kind: 'trash' }
+  ]
+
+  // Up and Down select the item before or after, Home and End the first and
+  // last; the focus moves with the selection.
+  function handleKeyDown(e: React.KeyboardEvent): void {
+    if ((e.target as HTMLElement).tagName === 'INPUT') return
+    const index = itemOrder.findIndex((s) => sameSelection(s, selection))
+    let next: number
+    if (e.key === 'ArrowDown') next = Math.min(index + 1, itemOrder.length - 1)
+    else if (e.key === 'ArrowUp') next = Math.max(index - 1, 0)
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = itemOrder.length - 1
+    else return
+    e.preventDefault()
+    const target = itemOrder[next]
+    if (next !== index) onSelect(target)
+    document.getElementById(rowId(target))?.focus()
+  }
 
   // Entry drags: a folder row or Recently Deleted highlights while entries
   // are over it, and takes them on drop. All Entries, Today, and Thoughts
@@ -260,29 +308,40 @@ export function Sidebar({
         </button>
       </div>
 
-      <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-2.5">
+      <nav
+        role="listbox"
+        aria-label="Library"
+        onKeyDown={handleKeyDown}
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-2.5"
+      >
         <SidebarRow
+          id={rowId({ kind: 'today' })}
           icon={<CalendarIcon />}
           label="Today"
           selected={is({ kind: 'today' })}
           onSelect={() => onSelect({ kind: 'today' })}
         />
         <SidebarRow
+          id={rowId({ kind: 'all' })}
           icon={<DocsIcon />}
           label="All Entries"
           selected={is({ kind: 'all' })}
           onSelect={() => onSelect({ kind: 'all' })}
         />
         <SidebarRow
+          id={rowId({ kind: 'thoughts' })}
           icon={<LightbulbIcon />}
           label="Thoughts"
           count={thoughtCount}
+          countNoun={['thought', 'thoughts']}
           selected={is({ kind: 'thoughts' })}
           onSelect={() => onSelect({ kind: 'thoughts' })}
         />
 
-        <div className="group mt-3.5 flex h-6 items-center pl-2 pr-1">
-          <span className="flex-1 text-[11px] font-semibold text-label-3">Folders</span>
+        <div className="group mt-3.5 flex h-6 items-center pl-2 pr-1" role="presentation">
+          <span id="sidebar-folders-heading" className="flex-1 text-[11px] font-semibold text-label-3">
+            Folders
+          </span>
           <button
             type="button"
             onClick={() => setAdding(true)}
@@ -294,10 +353,16 @@ export function Sidebar({
           </button>
         </div>
 
-        <div onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDropTarget(null)}>
+        <div
+          role="group"
+          aria-labelledby="sidebar-folders-heading"
+          onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && setDropTarget(null)}
+        >
           {order.map((folder) => (
             <div
               key={folder.id}
+              // Only a drag handle: VoiceOver reads the option inside.
+              role="none"
               draggable={renamingId !== folder.id}
               onDragStart={(e) => {
                 e.dataTransfer.setData(FOLDER_DRAG_TYPE, String(folder.id))
@@ -315,6 +380,7 @@ export function Sidebar({
             >
               {dropTarget?.id === folder.id && (
                 <span
+                  aria-hidden
                   className={[
                     'pointer-events-none absolute left-2 right-0 h-[2px] rounded-full bg-accent',
                     dropTarget.after ? '-bottom-px' : '-top-px'
@@ -329,6 +395,7 @@ export function Sidebar({
                 />
               ) : (
                 <SidebarRow
+                  id={rowId({ kind: 'folder', id: folder.id })}
                   icon={<FolderIcon />}
                   label={folder.name}
                   count={folder.count}
@@ -356,6 +423,7 @@ export function Sidebar({
           onDrop={(e) => selection.kind !== 'trash' && dropEntries(e, { kind: 'trash' })}
         >
           <SidebarRow
+            id={rowId({ kind: 'trash' })}
             icon={<TrashIcon />}
             label="Recently Deleted"
             selected={is({ kind: 'trash' })}

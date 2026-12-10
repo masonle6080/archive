@@ -9,6 +9,7 @@ import { CheckpointSheet } from '@renderer/components/CheckpointSheet'
 import { QuickOpen } from '@renderer/components/QuickOpen'
 import { ThoughtSheet } from '@renderer/components/ThoughtSheet'
 import { ThoughtPane } from '@renderer/components/ThoughtPane'
+import { HelpSheet } from '@renderer/components/HelpSheet'
 import { flushAll } from '@renderer/lib/flush'
 import { SidebarLeftIcon } from '@renderer/components/icons'
 import { followAppearance } from '@renderer/lib/appearance'
@@ -171,14 +172,13 @@ function App(): JSX.Element {
   }, [refresh])
   useEffect(() => window.api.onMenu('menu:today', () => void openToday()), [openToday])
 
-  // At launch: read the settings once. The body font (serif or sans) is set;
-  // the Settings window (#18) will change it live. The inspector opens as it
-  // was left. The last sidebar selection and entry reopen; when that entry is
+  // At launch: read the settings once. The inspector opens as it was left.
+  // (The body font comes with the appearance, which the Settings window
+  // changes live; see followAppearance.) The last sidebar selection and entry reopen; when that entry is
   // gone or deleted, Today opens instead (see launchPlan).
   useEffect(() => {
     const launch = async (): Promise<void> => {
       const settings = await window.api.settings.get()
-      document.documentElement.dataset.bodyFont = settings.bodyFont
       setInspectorOpen(settings.inspectorOpen)
       const saved = settings.lastOpen
       const [entry, folders] = await Promise.all([
@@ -302,11 +302,34 @@ function App(): JSX.Element {
     setSort(next)
   }
 
-  function toggleSidebar(): void {
-    setSidebarHidden((hidden) => {
-      localStorage.setItem(SIDEBAR_KEY, hidden ? '0' : '1')
-      return !hidden
-    })
+  // View → Show / Hide Sidebar (Ctrl+Cmd+S) and the toolbar buttons. The
+  // main process keeps the menu label in step.
+  const toggleSidebar = useCallback(() => setSidebarHidden((hidden) => !hidden), [])
+  useEffect(() => window.api.onMenu('menu:toggle-sidebar', toggleSidebar), [toggleSidebar])
+  useEffect(() => {
+    localStorage.setItem(SIDEBAR_KEY, sidebarHidden ? '1' : '0')
+    void window.api.view.setSidebarHidden(sidebarHidden)
+  }, [sidebarHidden])
+
+  // Help → Archive Help (Cmd+?): the shortcuts sheet. The focus goes back
+  // to where it was when it closes.
+  const [helpOpen, setHelpOpen] = useState(false)
+  const focusBeforeHelp = useRef<Element | null>(null)
+  useEffect(
+    () =>
+      window.api.onMenu('menu:help', () => {
+        setHelpOpen((open) => {
+          if (!open) focusBeforeHelp.current = document.activeElement
+          return true
+        })
+      }),
+    []
+  )
+  function closeHelp(): void {
+    setHelpOpen(false)
+    const previous = focusBeforeHelp.current
+    focusBeforeHelp.current = null
+    if (previous instanceof HTMLElement && previous.isConnected) previous.focus()
   }
 
   const newEntry = useCallback(async () => {
@@ -655,6 +678,7 @@ function App(): JSX.Element {
                 : 'No Entries'
           }
           insetForTrafficLights={sidebarHidden}
+          folderName={(id) => folders.find((f) => f.id === id)?.name}
           search={
             scope
               ? { query, onChange: setQuery, focusRequested: searchFocusRequested, onFocused: searchFocused }
@@ -714,6 +738,7 @@ function App(): JSX.Element {
         <CheckpointSheet onCreate={createCheckpoint} onCancel={() => setCheckpointOpen(false)} />
       )}
       {captureOpen && <ThoughtSheet onSave={saveCapture} onCancel={closeCapture} />}
+      {helpOpen && <HelpSheet onClose={closeHelp} />}
     </div>
   )
 }

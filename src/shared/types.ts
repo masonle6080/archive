@@ -76,12 +76,19 @@ export interface Thought {
 
 export type ThemeSource = 'system' | 'light' | 'dark'
 
-/** The theme and the macOS accent color, pushed to the renderer on change. */
+/** The theme, the macOS accent color, and the body font, pushed to every window on change. */
 export interface AppearanceState {
   themeSource: ThemeSource
   dark: boolean
   /** The system accent color, `#rrggbb`. */
   accent: string
+  bodyFont: BodyFont
+}
+
+/** One menu's shortcuts, for the Help page. */
+export interface ShortcutGroup {
+  menu: string
+  items: { label: string; shortcut: string }[]
 }
 
 /** One item of a native popup menu. */

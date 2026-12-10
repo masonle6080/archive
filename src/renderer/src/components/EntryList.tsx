@@ -5,6 +5,7 @@ import { ComposeIcon, SortIcon } from '@renderer/components/icons'
 import { useWindowFocused } from '@renderer/lib/use-window-focused'
 import { SearchField } from '@renderer/components/SearchField'
 import { ENTRY_DRAG_TYPE } from '@renderer/lib/drag'
+import { rowLabel } from '@renderer/lib/row-label'
 import {
   extendBy,
   moveBy,
@@ -59,6 +60,7 @@ export function entryItems(entries: EntrySummary[], dateField: 'updatedAt' | 'cr
 
 function Row({
   item,
+  folderName,
   selected,
   active,
   separator,
@@ -69,6 +71,8 @@ function Row({
   onContextMenu
 }: {
   item: ListItem
+  /** The entry's folder, for VoiceOver. */
+  folderName?: string | null
   selected: boolean
   /** The list has focus and the window is key: a selected row takes the accent. */
   active: boolean
@@ -81,6 +85,7 @@ function Row({
   onContextMenu?: (e: React.MouseEvent) => void
 }): JSX.Element {
   const accent = selected && active
+  const date = formatListDate(parseDbDate(item.date))
   return (
     <div className="relative">
       {separator !== 'none' && (
@@ -93,6 +98,7 @@ function Row({
         id={`entry-row-${item.id}`}
         role="option"
         aria-selected={selected}
+        aria-label={rowLabel({ title: item.title, date, folderName, badge: item.badge })}
         draggable={draggable}
         onMouseDown={onMouseDown}
         onClick={onClick}
@@ -120,7 +126,7 @@ function Row({
         </div>
         <div className="mt-px flex gap-1.5 text-[12px]">
           <span className={['shrink-0', accent ? 'text-white' : 'text-label'].join(' ')}>
-            {formatListDate(parseDbDate(item.date))}
+            {date}
           </span>
           <span className={['truncate', accent ? 'text-white/75' : 'text-label-2'].join(' ')}>
             {item.preview || 'No additional text'}
@@ -150,7 +156,8 @@ export function EntryList({
   emptyText,
   insetForTrafficLights,
   leadingTools,
-  search
+  search,
+  folderName
 }: {
   title: string
   items: ListItem[] | null
@@ -182,6 +189,8 @@ export function EntryList({
   leadingTools?: React.ReactNode
   /** The search field; absent for a list that cannot be searched. */
   search?: ListSearch
+  /** A folder's name by id, for the rows' VoiceOver labels. */
+  folderName?: (id: number) => string | undefined
 }): JSX.Element {
   const listRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -319,6 +328,7 @@ export function EntryList({
             type="button"
             onClick={() => void showSortMenu()}
             className="tool-button"
+            aria-haspopup="menu"
             aria-label={`Sort by ${SORT_LABELS[sort]}`}
             title={`Sorted by ${SORT_LABELS[sort]}`}
           >
@@ -371,9 +381,9 @@ export function EntryList({
           </p>
         )}
         {groups.map((group) => (
-          <div key={group.label || 'all'}>
+          <div key={group.label || 'all'} role="group" aria-label={group.label || undefined}>
             {group.label && (
-              <h2 className="sticky top-0 z-10 bg-content px-[18px] pb-1 pt-2.5 text-[13px] font-bold">
+              <h2 aria-hidden className="sticky top-0 z-10 bg-content px-[18px] pb-1 pt-2.5 text-[13px] font-bold">
                 {group.label}
               </h2>
             )}
@@ -384,6 +394,7 @@ export function EntryList({
                 <Row
                   key={item.id}
                   item={item}
+                  folderName={item.folderId != null ? folderName?.(item.folderId) : null}
                   selected={selected}
                   active={active}
                   separator={i === 0 ? 'none' : selected || previousSelected ? 'hidden' : 'shown'}
