@@ -133,3 +133,11 @@ export const ChevronDownIcon = (p: IconProps): JSX.Element => (
     <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />
   </Icon>
 )
+
+/** link */
+export const LinkIcon = (p: IconProps): JSX.Element => (
+  <Icon {...p}>
+    <path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.3-2.3a2.6 2.6 0 0 0-3.7-3.7l-.9.9" />
+    <path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.2 9.1a2.6 2.6 0 0 0 3.7 3.7l.9-.9" />
+  </Icon>
+)

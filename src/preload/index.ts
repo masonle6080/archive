@@ -21,7 +21,7 @@ import type {
 const mediaBaseUrl =
   process.argv.find((arg) => arg.startsWith('--media-base-url='))?.slice('--media-base-url='.length) ?? ''
 
-const MENU_CHANNELS = ['menu:new-entry'] as const
+const MENU_CHANNELS = ['menu:new-entry', 'menu:toggle-focus'] as const
 type MenuChannel = (typeof MENU_CHANNELS)[number]
 
 const api = {
@@ -62,7 +62,13 @@ const api = {
     baseUrl: mediaBaseUrl,
     import: (sourcePath: string): Promise<ImportedMedia> =>
       ipcRenderer.invoke('media:import', sourcePath),
+    importData: (name: string, data: Uint8Array): Promise<ImportedMedia> =>
+      ipcRenderer.invoke('media:importData', name, data),
     getPathForFile: (file: File): string => webUtils.getPathForFile(file)
+  },
+  view: {
+    /** Tells the main process the focus state, for the View menu label. */
+    setFocusMode: (on: boolean): Promise<void> => ipcRenderer.invoke('view:setFocusMode', on)
   },
   /** Shows a native menu at the mouse; resolves to the chosen item id, or null. */
   popupMenu: (items: PopupMenuItem[]): Promise<string | null> =>

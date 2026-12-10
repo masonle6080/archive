@@ -16,7 +16,7 @@ import type {
   Settings
 } from '../shared/types'
 
-type MenuChannel = 'menu:new-entry'
+type MenuChannel = 'menu:new-entry' | 'menu:toggle-focus'
 
 interface Api {
   getVersion: () => Promise<string>
@@ -52,7 +52,13 @@ interface Api {
     /** `http://127.0.0.1:<port>/<secret>/`; append an encoded file name. */
     baseUrl: string
     import: (sourcePath: string) => Promise<ImportedMedia>
+    /** Imports media from bytes, for pasted media that has no file. */
+    importData: (name: string, data: Uint8Array) => Promise<ImportedMedia>
+    /** The file's path on disk, or '' when it has none. */
     getPathForFile: (file: File) => string
+  }
+  view: {
+    setFocusMode: (on: boolean) => Promise<void>
   }
   /** Shows a native menu at the mouse; resolves to the chosen item id, or null. */
   popupMenu: (items: PopupMenuItem[]) => Promise<string | null>

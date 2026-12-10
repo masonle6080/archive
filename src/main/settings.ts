@@ -1,12 +1,21 @@
 import { app } from 'electron'
 import { join } from 'path'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
-import type { Settings, ThemeSource } from '../shared/types'
+import type { BodyFont, Settings, ThemeSource } from '../shared/types'
 
-// Settings hold only the theme. The Home view's user name, quotes, and goals
+// Settings hold the theme and the body font. The Home view's user name, quotes, and goals
 // are gone: readSettings drops them, so the next write removes them from disk.
 const DEFAULT_SETTINGS: Settings = {
-  themeSource: 'system'
+  themeSource: 'system',
+  bodyFont: 'serif'
+}
+
+function isThemeSource(value: unknown): value is ThemeSource {
+  return value === 'light' || value === 'dark' || value === 'system'
+}
+
+function isBodyFont(value: unknown): value is BodyFont {
+  return value === 'serif' || value === 'sans'
 }
 
 function settingsPath(): string {
@@ -19,10 +28,8 @@ function readSettings(): Settings {
     if (!existsSync(path)) return DEFAULT_SETTINGS
     const parsed = JSON.parse(readFileSync(path, 'utf-8'))
     return {
-      themeSource:
-        parsed.themeSource === 'light' || parsed.themeSource === 'dark' || parsed.themeSource === 'system'
-          ? parsed.themeSource
-          : DEFAULT_SETTINGS.themeSource
+      themeSource: isThemeSource(parsed.themeSource) ? parsed.themeSource : DEFAULT_SETTINGS.themeSource,
+      bodyFont: isBodyFont(parsed.bodyFont) ? parsed.bodyFont : DEFAULT_SETTINGS.bodyFont
     }
   } catch {
     return DEFAULT_SETTINGS
@@ -38,7 +45,9 @@ export function getSettings(): Settings {
 }
 
 export function updateSettings(patch: Partial<Settings>): Settings {
-  const next: Settings = { ...readSettings(), ...(patch.themeSource ? { themeSource: patch.themeSource } : {}) }
+  const next: Settings = { ...readSettings() }
+  if (isThemeSource(patch.themeSource)) next.themeSource = patch.themeSource
+  if (isBodyFont(patch.bodyFont)) next.bodyFont = patch.bodyFont
   writeSettings(next)
   return next
 }

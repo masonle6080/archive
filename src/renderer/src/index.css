@@ -123,18 +123,44 @@
     @apply text-label-3;
   }
 
-  /* The entry body as rendered Markdown, in New York. */
+  /* Entry text: New York by default, SF Pro when the body font is sans. */
+  .entry-text {
+    @apply font-serif;
+  }
+  :root[data-body-font='sans'] .entry-text {
+    @apply font-sans;
+  }
+
+  .entry-title {
+    @apply text-[28px] font-bold leading-tight;
+    outline: none;
+  }
+
+  /* The entry body: the TipTap (ProseMirror) editor. */
   .entry-body {
-    @apply font-serif text-[17px] leading-[1.6] text-label;
+    @apply text-[17px] leading-[1.6] text-label;
+    min-height: 40vh;
+    outline: none;
+    caret-color: rgb(var(--accent));
   }
   .entry-body > * + * {
     margin-top: 0.9em;
   }
+  .entry-body p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    @apply pointer-events-none float-left h-0 text-label-3;
+  }
   .entry-body h1,
   .entry-body h2,
-  .entry-body h3 {
+  .entry-body h3,
+  .entry-body h4,
+  .entry-body h5,
+  .entry-body h6 {
     @apply font-semibold leading-tight;
     margin-top: 1.4em;
+  }
+  .entry-body > :first-child {
+    margin-top: 0;
   }
   .entry-body h1 {
     font-size: 1.5em;
@@ -147,11 +173,24 @@
   }
   .entry-body a {
     @apply text-accent underline decoration-accent/40 underline-offset-2;
+    cursor: text;
   }
-  .entry-body img,
-  .entry-body video {
+  .entry-body img.entry-image {
     @apply rounded-md;
+    display: block;
     max-width: 100%;
+    height: auto;
+  }
+  .entry-body img.entry-image.ProseMirror-selectednode,
+  .entry-video.is-selected video {
+    outline: 3px solid rgb(var(--accent) / 0.6);
+    outline-offset: 2px;
+  }
+  .entry-video video {
+    @apply rounded-md bg-black;
+    display: block;
+    width: 100%;
+    max-height: 70vh;
   }
   .entry-body blockquote {
     @apply border-l-2 pl-4 text-label-2;
@@ -166,18 +205,97 @@
   .entry-body li + li {
     margin-top: 0.25em;
   }
+  .entry-body li > p + *,
+  .entry-body li > * + p {
+    margin-top: 0.4em;
+  }
+  .entry-body ul[data-type='taskList'] {
+    @apply list-none pl-0.5;
+  }
+  .entry-body ul[data-type='taskList'] > li {
+    @apply flex items-start gap-2;
+  }
+  .entry-body ul[data-type='taskList'] > li > label {
+    @apply relative mt-[0.3em] flex-none;
+    user-select: none;
+  }
+  .entry-body ul[data-type='taskList'] > li > label input {
+    @apply h-[15px] w-[15px];
+    accent-color: rgb(var(--accent));
+  }
+  .entry-body ul[data-type='taskList'] > li > div {
+    @apply min-w-0 flex-1;
+  }
+  .entry-body ul[data-type='taskList'] > li[data-checked='true'] > div {
+    @apply text-label-2 line-through decoration-label-3;
+  }
   .entry-body code {
     @apply rounded-sm bg-fill-3 px-1 font-mono text-[0.85em];
   }
   .entry-body pre {
-    @apply overflow-x-auto rounded-md bg-fill-3 p-3 font-mono text-[13px];
+    @apply overflow-x-auto rounded-md bg-fill-3 p-3 font-mono text-[13px] leading-normal;
   }
   .entry-body pre code {
     @apply bg-transparent p-0;
   }
+  .entry-body .html-source {
+    @apply font-mono text-[12px] text-label-2;
+  }
   .entry-body hr {
     border: 0;
     border-top: 0.5px solid var(--separator);
+    margin-block: 1.4em;
+  }
+  .entry-body hr.ProseMirror-selectednode {
+    border-top-color: rgb(var(--accent));
+  }
+  .entry-body .ProseMirror-gapcursor:after {
+    border-top-color: var(--label);
+  }
+
+  /* The floating toolbar over a selection, and the Format popover. */
+  .floating-toolbar,
+  .popover {
+    @apply rounded-lg border-hairline bg-content text-label;
+    border-color: var(--separator);
+    box-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.05),
+      0 8px 24px rgba(0, 0, 0, 0.16);
+  }
+  .dark .floating-toolbar,
+  .dark .popover {
+    @apply bg-[#2c2c2e];
+  }
+  .floating-toolbar {
+    @apply flex items-center gap-0.5 p-1;
+  }
+  .floating-button {
+    @apply flex h-7 w-7 items-center justify-center rounded-sm text-[14px] text-label;
+  }
+  .floating-button:hover {
+    @apply bg-fill-2;
+  }
+  .floating-button.is-active,
+  .segment-button.is-active {
+    @apply bg-accent/15 text-accent;
+  }
+  .segment-button {
+    @apply flex h-7 items-center justify-center rounded-sm bg-fill-3 text-[14px] text-label;
+  }
+  .segment-button:hover:not(.is-active) {
+    @apply bg-fill-2;
+  }
+  .popover-row {
+    @apply flex h-[24px] w-full items-center gap-1 rounded-sm px-1.5 text-[13px] text-label;
+  }
+  .popover-row:hover {
+    @apply bg-accent text-white;
+  }
+  .popover-row:hover span {
+    @apply text-white;
+  }
+  .popover-separator {
+    @apply mx-1.5 my-1 border-t-hairline;
   }
 }
 

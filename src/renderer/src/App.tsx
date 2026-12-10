@@ -47,10 +47,37 @@ function App(): JSX.Element {
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [refreshToken, setRefreshToken] = useState(0)
   const [sidebarHidden, setSidebarHidden] = useState(() => localStorage.getItem(SIDEBAR_KEY) === '1')
+  const [focusMode, setFocusMode] = useState(false)
 
   const refresh = useCallback(() => setRefreshToken((t) => t + 1), [])
 
   useEffect(() => followAppearance(), [])
+
+  // The body font (serif or sans) is read once at start; the Settings
+  // window (#18) will change it live.
+  useEffect(() => {
+    window.api.settings.get().then((settings) => {
+      document.documentElement.dataset.bodyFont = settings.bodyFont
+    })
+  }, [])
+
+  // A file dropped outside the editor does nothing (the editor handles its own).
+  useEffect(() => {
+    const block = (e: DragEvent): void => e.preventDefault()
+    document.addEventListener('dragover', block)
+    document.addEventListener('drop', block)
+    return () => {
+      document.removeEventListener('dragover', block)
+      document.removeEventListener('drop', block)
+    }
+  }, [])
+
+  // View → Enter Focus / Exit Focus (Ctrl+Cmd+F). The main process keeps the
+  // menu label in step.
+  useEffect(() => window.api.onMenu('menu:toggle-focus', () => setFocusMode((on) => !on)), [])
+  useEffect(() => {
+    void window.api.view.setFocusMode(focusMode)
+  }, [focusMode])
 
   useEffect(() => {
     window.api.folders.list().then(setFolders)
@@ -140,7 +167,7 @@ function App(): JSX.Element {
 
   return (
     <div className="flex h-full w-full overflow-hidden">
-      {!sidebarHidden && (
+      {!sidebarHidden && !focusMode && (
         <Sidebar
           folders={folders}
           thoughtCount={thoughtCount}
@@ -150,40 +177,47 @@ function App(): JSX.Element {
           onToggleSidebar={toggleSidebar}
         />
       )}
-      <EntryList
-        title={listTitle(selection, folders)}
-        items={items}
-        grouped={canSort ? sort !== 'title' : selection.kind !== 'today'}
-        sort={canSort ? sort : undefined}
-        onSortChange={changeSort}
-        onNewEntry={selection.kind === 'trash' || selection.kind === 'thoughts' ? undefined : () => void newEntry()}
-        selectedId={selectedId}
-        onSelect={setSelectedId}
-        onItemContextMenu={(item, e) => void showEntryMenu(item, e)}
-        emptyText={
-          selection.kind === 'thoughts'
-            ? 'No Thoughts'
-            : selection.kind === 'trash'
-              ? 'No Deleted Entries'
-              : 'No Entries'
-        }
-        insetForTrafficLights={sidebarHidden}
-        leadingTools={
-          sidebarHidden && (
-            <button
-              type="button"
-              onClick={toggleSidebar}
-              className="tool-button"
-              aria-label="Show Sidebar"
-              title="Show Sidebar"
-            >
-              <SidebarLeftIcon size={18} />
-            </button>
-          )
-        }
+      {!focusMode && (
+        <EntryList
+          title={listTitle(selection, folders)}
+          items={items}
+          grouped={canSort ? sort !== 'title' : selection.kind !== 'today'}
+          sort={canSort ? sort : undefined}
+          onSortChange={changeSort}
+          onNewEntry={selection.kind === 'trash' || selection.kind === 'thoughts' ? undefined : () => void newEntry()}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          onItemContextMenu={(item, e) => void showEntryMenu(item, e)}
+          emptyText={
+            selection.kind === 'thoughts'
+              ? 'No Thoughts'
+              : selection.kind === 'trash'
+                ? 'No Deleted Entries'
+                : 'No Entries'
+          }
+          insetForTrafficLights={sidebarHidden}
+          leadingTools={
+            sidebarHidden && (
+              <button
+                type="button"
+                onClick={toggleSidebar}
+                className="tool-button"
+                aria-label="Show Sidebar"
+                title="Show Sidebar"
+              >
+                <SidebarLeftIcon size={18} />
+              </button>
+            )
+          }
+        />
+      )}
+      <EditorPane
+        entryId={isEntryList ? selectedId : null}
+        refreshToken={refreshToken}
+        onSaved={refresh}
+        insetForTrafficLights={focusMode}
       />
-      <EditorPane entryId={isEntryList ? selectedId : null} refreshToken={refreshToken} />
-      {/* The inspector (#12) goes here. */}
+      {/* The inspector (#12) goes here; Focus mode hides it too. */}
     </div>
   )
 }

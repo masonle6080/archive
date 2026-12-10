@@ -9,7 +9,10 @@ import {
   dialog,
   systemPreferences
 } from 'electron'
-import { join } from 'path'
+import { join, extname } from 'path'
+import { tmpdir } from 'os'
+import { randomUUID } from 'crypto'
+import { rmSync, writeFileSync } from 'fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { getThemeSource, setThemeSource, getSettings, updateSettings } from './settings'
 import type {
@@ -56,6 +59,10 @@ function createWindow(mediaBaseUrl: string): BrowserWindow {
     mainWindow.show()
   })
 
+  // A file dropped outside the editor would replace the page. Links open in
+  // the browser through the window open handler instead.
+  mainWindow.webContents.on('will-navigate', (event) => event.preventDefault())
+
   mainWindow.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url)
     return { action: 'deny' }
@@ -70,8 +77,11 @@ function createWindow(mediaBaseUrl: string): BrowserWindow {
   return mainWindow
 }
 
+// Menu commands go to the focused window; with none (the app is not
+// active), to the main window.
 function send(channel: string): void {
-  BrowserWindow.getFocusedWindow()?.webContents.send(channel)
+  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+  win?.webContents.send(channel)
 }
 
 // The macOS accent color as #rrggbb. getAccentColor returns RRGGBBAA.
@@ -99,6 +109,10 @@ function broadcastAppearance(): void {
     win.webContents.send('appearance:updated', state)
   }
 }
+
+// Focus mode hides the sidebar, list, and inspector. The renderer owns the
+// state and reports it, so the View menu item can say Enter or Exit.
+let focusMode = false
 
 function setTheme(source: ThemeSource): void {
   nativeTheme.themeSource = source
@@ -166,14 +180,26 @@ function buildMenu(): void {
           }))
         },
         { type: 'separator' as const },
+        {
+          label: focusMode ? 'Exit Focus' : 'Enter Focus',
+          accelerator: 'Ctrl+Cmd+F',
+          click: () => send('menu:toggle-focus')
+        },
+        // Ctrl+Cmd+F is Focus, so full screen has no shortcut here; the
+        // green window button and Fn+F still work.
+        {
+          label: 'Toggle Full Screen',
+          click: (_item, win) => {
+            if (win instanceof BrowserWindow) win.setFullScreen(!win.isFullScreen())
+          }
+        },
+        { type: 'separator' as const },
         { role: 'reload' as const },
         { role: 'toggleDevTools' as const },
         { type: 'separator' as const },
         { role: 'resetZoom' as const },
         { role: 'zoomIn' as const },
-        { role: 'zoomOut' as const },
-        { type: 'separator' as const },
-        { role: 'togglefullscreen' as const }
+        { role: 'zoomOut' as const }
       ]
     },
     {
@@ -300,6 +326,21 @@ app.whenReady().then(async () => {
   ipcMain.handle('thoughts:create', (_event, text: string) => archive.entries.createThought(text))
   ipcMain.handle('thoughts:count', () => archive.entries.countThoughts())
   ipcMain.handle('media:import', (_event, sourcePath: string) => archive.media.import(sourcePath))
+  // Pasted media with no file on disk (a copied screenshot): write the bytes
+  // to a temporary file and import that, so the same path runs.
+  ipcMain.handle('media:importData', (_event, name: string, data: Uint8Array) => {
+    const temp = join(tmpdir(), `archive-paste-${randomUUID()}${extname(name).toLowerCase()}`)
+    writeFileSync(temp, data)
+    try {
+      return archive.media.import(temp)
+    } finally {
+      rmSync(temp, { force: true })
+    }
+  })
+  ipcMain.handle('view:setFocusMode', (_event, on: boolean) => {
+    focusMode = on
+    buildMenu()
+  })
   // A native menu at the mouse: resolves to the id of the clicked item, or
   // null when the menu closes with no choice.
   ipcMain.handle('menu:popup', (event, items: PopupMenuItem[]) => {

@@ -85,6 +85,10 @@ export interface ConfirmOptions {
   confirmLabel: string
 }
 
+/** The typeface of entry text: New York (serif) or SF Pro (sans). */
+export type BodyFont = 'serif' | 'sans'
+
 export interface Settings {
   themeSource: ThemeSource
+  bodyFont: BodyFont
 }
