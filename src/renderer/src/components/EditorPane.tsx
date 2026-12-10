@@ -12,12 +12,14 @@ import {
 } from '@renderer/components/icons'
 
 // The editor pane: a toolbar, then the entry's title and rich-text body in a
-// 680px column. The inspector (#12) opens to the right of this pane.
+// 680px column. The inspector opens to the right of this pane.
 export function EditorPane({
   entryId,
   refreshToken,
   onSaved,
-  insetForTrafficLights
+  insetForTrafficLights,
+  inspectorOpen,
+  onToggleInspector
 }: {
   entryId: number | null
   refreshToken: number
@@ -25,6 +27,9 @@ export function EditorPane({
   onSaved: (entry: Entry) => void
   /** Leave room for the window buttons, when this pane is the only one. */
   insetForTrafficLights: boolean
+  inspectorOpen: boolean
+  /** Shows or hides the inspector; absent when it cannot show (Focus mode). */
+  onToggleInspector?: () => void
 }): JSX.Element {
   const [entry, setEntry] = useState<Entry | null>(null)
   const [scrolled, setScrolled] = useState(false)
@@ -74,11 +79,19 @@ export function EditorPane({
         >
           <TextFormatIcon size={18} />
         </button>
-        {/* Placeholders: Checkpoint (#13), Inspector (#12), Search (#16). */}
+        {/* Placeholders: Checkpoint (#13), Search (#16). */}
         <button type="button" disabled className="tool-button" aria-label="Create Checkpoint" title="Create Checkpoint">
           <BookmarkIcon size={17} />
         </button>
-        <button type="button" disabled className="tool-button" aria-label="Show Inspector" title="Show Inspector">
+        <button
+          type="button"
+          disabled={!onToggleInspector}
+          onClick={onToggleInspector}
+          aria-label={inspectorOpen ? 'Hide Inspector' : 'Show Inspector'}
+          aria-pressed={inspectorOpen}
+          title={`${inspectorOpen ? 'Hide' : 'Show'} Inspector (⌥⌘I)`}
+          className={['tool-button', inspectorOpen ? 'bg-fill-2 text-label' : ''].join(' ')}
+        >
           <SidebarRightIcon size={18} />
         </button>
         <button type="button" disabled className="tool-button" aria-label="Search" title="Search">

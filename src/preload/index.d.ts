@@ -3,6 +3,7 @@ import type {
   AppearanceState,
   ConfirmOptions,
   Entry,
+  EntryContent,
   EntryInput,
   EntrySort,
   EntrySummary,
@@ -16,7 +17,7 @@ import type {
   Settings
 } from '../shared/types'
 
-type MenuChannel = 'menu:new-entry' | 'menu:toggle-focus'
+type MenuChannel = 'menu:new-entry' | 'menu:toggle-focus' | 'menu:toggle-inspector'
 
 interface Api {
   getVersion: () => Promise<string>
@@ -27,7 +28,10 @@ interface Api {
     listTrashed: () => Promise<EntrySummary[]>
     get: (id: number) => Promise<Entry | null>
     create: (input: EntryInput) => Promise<Entry>
-    update: (id: number, input: EntryInput) => Promise<Entry>
+    /** Saves the title and body only; the brainstorm and folder stay as stored. */
+    updateContent: (id: number, content: EntryContent) => Promise<Entry>
+    /** Moves an entry to a folder, or out of every folder with null. */
+    moveToFolder: (id: number, folderId: number | null) => Promise<void>
     updateBrainstorm: (id: number, text: string) => Promise<void>
     trash: (id: number) => Promise<void>
     restore: (id: number) => Promise<void>
@@ -59,6 +63,8 @@ interface Api {
   }
   view: {
     setFocusMode: (on: boolean) => Promise<void>
+    /** Tells the main process the inspector state, to save it and label the menu. */
+    setInspectorOpen: (open: boolean) => Promise<void>
   }
   /** Shows a native menu at the mouse; resolves to the chosen item id, or null. */
   popupMenu: (items: PopupMenuItem[]) => Promise<string | null>

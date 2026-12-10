@@ -141,3 +141,10 @@ export const LinkIcon = (p: IconProps): JSX.Element => (
     <path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.2 9.1a2.6 2.6 0 0 0 3.7 3.7l.9-.9" />
   </Icon>
 )
+
+/** chevron.up.chevron.down (a popup button) */
+export const ChevronUpDownIcon = (p: IconProps): JSX.Element => (
+  <Icon {...p}>
+    <path d="m5 6 3-3 3 3M5 10l3 3 3-3" />
+  </Icon>
+)

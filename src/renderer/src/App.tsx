@@ -3,6 +3,7 @@ import type { EntrySort, Folder, Thought } from '../../shared/types'
 import { Sidebar } from '@renderer/components/Sidebar'
 import { EntryList, entryItems, type ListItem } from '@renderer/components/EntryList'
 import { EditorPane } from '@renderer/components/EditorPane'
+import { Inspector } from '@renderer/components/Inspector'
 import { SidebarLeftIcon } from '@renderer/components/icons'
 import { followAppearance } from '@renderer/lib/appearance'
 import { dateGroupLabel, parseDbDate } from '@renderer/lib/date'
@@ -48,18 +49,29 @@ function App(): JSX.Element {
   const [refreshToken, setRefreshToken] = useState(0)
   const [sidebarHidden, setSidebarHidden] = useState(() => localStorage.getItem(SIDEBAR_KEY) === '1')
   const [focusMode, setFocusMode] = useState(false)
+  // Null until the saved state is read, so the first load never writes it back.
+  const [inspectorOpen, setInspectorOpen] = useState<boolean | null>(null)
 
   const refresh = useCallback(() => setRefreshToken((t) => t + 1), [])
 
   useEffect(() => followAppearance(), [])
 
   // The body font (serif or sans) is read once at start; the Settings
-  // window (#18) will change it live.
+  // window (#18) will change it live. The inspector opens as it was left.
   useEffect(() => {
     window.api.settings.get().then((settings) => {
       document.documentElement.dataset.bodyFont = settings.bodyFont
+      setInspectorOpen(settings.inspectorOpen)
     })
   }, [])
+
+  // View → Show / Hide Inspector (Opt+Cmd+I) and the toolbar button. The
+  // main process saves the state and keeps the menu label in step.
+  const toggleInspector = useCallback(() => setInspectorOpen((open) => !open), [])
+  useEffect(() => window.api.onMenu('menu:toggle-inspector', toggleInspector), [toggleInspector])
+  useEffect(() => {
+    if (inspectorOpen !== null) void window.api.view.setInspectorOpen(inspectorOpen)
+  }, [inspectorOpen])
 
   // A file dropped outside the editor does nothing (the editor handles its own).
   useEffect(() => {
@@ -216,8 +228,17 @@ function App(): JSX.Element {
         refreshToken={refreshToken}
         onSaved={refresh}
         insetForTrafficLights={focusMode}
+        inspectorOpen={!!inspectorOpen && !focusMode}
+        onToggleInspector={focusMode ? undefined : toggleInspector}
       />
-      {/* The inspector (#12) goes here; Focus mode hides it too. */}
+      {inspectorOpen && !focusMode && (
+        <Inspector
+          entryId={isEntryList ? selectedId : null}
+          folders={folders}
+          refreshToken={refreshToken}
+          onFolderChanged={refresh}
+        />
+      )}
     </div>
   )
 }

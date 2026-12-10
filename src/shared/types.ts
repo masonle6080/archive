@@ -29,6 +29,9 @@ export interface EntryInput {
   folderId: number | null
 }
 
+/** What the editor saves: the title and body, never the brainstorm or folder. */
+export type EntryContent = Pick<EntryInput, 'title' | 'body'>
+
 export interface ImportedMedia {
   fileName: string
   type: MediaType
@@ -91,4 +94,6 @@ export type BodyFont = 'serif' | 'sans'
 export interface Settings {
   themeSource: ThemeSource
   bodyFont: BodyFont
+  /** The inspector pane is open. Closed by default. */
+  inspectorOpen: boolean
 }

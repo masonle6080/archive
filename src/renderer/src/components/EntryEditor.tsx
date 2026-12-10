@@ -115,13 +115,27 @@ export function EntryEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // The title field grows with its text.
-  useLayoutEffect(() => {
+  // The title field grows with its text, and again when its width changes
+  // (the inspector or sidebar opens or closes, or the window resizes).
+  const fitTitle = useCallback(() => {
     const field = titleField.current
     if (!field) return
     field.style.height = '0px'
     field.style.height = `${field.scrollHeight}px`
-  }, [title])
+  }, [])
+  useLayoutEffect(fitTitle, [title, fitTitle])
+  useEffect(() => {
+    const field = titleField.current
+    if (!field) return
+    let width = field.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (field.clientWidth === width) return
+      width = field.clientWidth
+      fitTitle()
+    })
+    observer.observe(field)
+    return () => observer.disconnect()
+  }, [fitTitle])
 
   function changeTitle(value: string): void {
     const next = value.replace(/\n/g, ' ')

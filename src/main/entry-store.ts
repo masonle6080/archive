@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import type {
   Entry,
+  EntryContent,
   EntryInput,
   EntrySort,
   EntrySummary,
@@ -56,7 +57,15 @@ export interface EntryStore {
   get(id: number): Entry | null
   create(input: EntryInput): Entry
   update(id: number, input: EntryInput): Entry
+  /**
+   * Saves the title and body only: the editor's save. The stored brainstorm
+   * and folder stay, so a save cannot overwrite them with stale values.
+   */
+  updateContent(id: number, content: EntryContent): Entry
+  /** Saves the brainstorm. It creates no revision and keeps the date modified. */
   updateBrainstorm(id: number, text: string): void
+  /** Moves an entry to a folder, or out of every folder with null. No revision. */
+  moveToFolder(id: number, folderId: number | null): void
   /** Moves an entry to Recently Deleted. Its media stay referenced. */
   trash(id: number): void
   /** Brings an entry back from Recently Deleted. */
@@ -200,6 +209,20 @@ export function createEntryStore(db: Database.Database, sweep: () => void): Entr
     return getExisting(id)
   }
 
+  function updateContent(id: number, content: EntryContent): Entry {
+    db.transaction(() => {
+      const current = getExisting(id)
+      writeContent(id, { title: content.title, body: content.body, brainstorm: current.brainstorm })
+    })()
+    sweepAfterCommit()
+    return getExisting(id)
+  }
+
+  function moveToFolder(id: number, folderId: number | null): void {
+    getExisting(id)
+    db.prepare(`UPDATE entry SET folder_id = ? WHERE id = ?`).run(folderId, id)
+  }
+
   function revertToRevision(entryId: number, revisionId: number): Entry {
     db.transaction(() => {
       const revision = getRevision(entryId, revisionId)
@@ -329,7 +352,9 @@ export function createEntryStore(db: Database.Database, sweep: () => void): Entr
     get,
     create,
     update,
+    updateContent,
     updateBrainstorm,
+    moveToFolder,
     trash,
     restore,
     // `delete` is a reserved word, so the function cannot share its name.

@@ -13,11 +13,12 @@ import { join, extname } from 'path'
 import { tmpdir } from 'os'
 import { randomUUID } from 'crypto'
 import { rmSync, writeFileSync } from 'fs'
-import { electronApp, optimizer, is } from '@electron-toolkit/utils'
+import { electronApp, is } from '@electron-toolkit/utils'
 import { getThemeSource, setThemeSource, getSettings, updateSettings } from './settings'
 import type {
   AppearanceState,
   ConfirmOptions,
+  EntryContent,
   EntryInput,
   EntrySort,
   PopupMenuItem,
@@ -114,6 +115,10 @@ function broadcastAppearance(): void {
 // state and reports it, so the View menu item can say Enter or Exit.
 let focusMode = false
 
+// The inspector's open state. The renderer owns it and reports each change;
+// it is saved in settings, so it survives a restart.
+let inspectorOpen = false
+
 function setTheme(source: ThemeSource): void {
   nativeTheme.themeSource = source
   setThemeSource(source)
@@ -181,6 +186,11 @@ function buildMenu(): void {
         },
         { type: 'separator' as const },
         {
+          label: inspectorOpen ? 'Hide Inspector' : 'Show Inspector',
+          accelerator: 'Alt+CmdOrCtrl+I',
+          click: () => send('menu:toggle-inspector')
+        },
+        {
           label: focusMode ? 'Exit Focus' : 'Enter Focus',
           accelerator: 'Ctrl+Cmd+F',
           click: () => send('menu:toggle-focus')
@@ -195,7 +205,8 @@ function buildMenu(): void {
         },
         { type: 'separator' as const },
         { role: 'reload' as const },
-        { role: 'toggleDevTools' as const },
+        // Opt+Cmd+I is the inspector, so the developer tools move to Opt+Cmd+J.
+        { role: 'toggleDevTools' as const, accelerator: 'Alt+CmdOrCtrl+J' },
         { type: 'separator' as const },
         { role: 'resetZoom' as const },
         { role: 'zoomIn' as const },
@@ -243,6 +254,7 @@ app.whenReady().then(async () => {
   // Restore the user's theme choice before anything paints — nativeTheme
   // doesn't persist this itself across launches.
   nativeTheme.themeSource = getThemeSource()
+  inspectorOpen = getSettings().inspectorOpen
 
   nativeTheme.on('updated', broadcastAppearance)
   // Windows and Linux report accent changes here; macOS posts a distributed
@@ -254,8 +266,20 @@ app.whenReady().then(async () => {
     )
   }
 
+  // The toolkit's optimizer.watchWindowShortcuts blocks Opt+Cmd+I in a
+  // packaged app, which is the inspector shortcut here. This keeps its other
+  // rules: F12 opens the developer tools in development, and a packaged app
+  // does not reload on Cmd+R.
   app.on('browser-window-created', (_, window) => {
-    optimizer.watchWindowShortcuts(window)
+    window.webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return
+      if (is.dev && input.code === 'F12') {
+        window.webContents.toggleDevTools()
+        event.preventDefault()
+      } else if (!is.dev && input.code === 'KeyR' && (input.control || input.meta)) {
+        event.preventDefault()
+      }
+    })
   })
 
   if (is.dev && process.platform === 'darwin') {
@@ -295,8 +319,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('entries:listTrashed', () => archive.entries.listTrashed())
   ipcMain.handle('entries:get', (_event, id: number) => archive.entries.get(id))
   ipcMain.handle('entries:create', (_event, input: EntryInput) => archive.entries.create(input))
-  ipcMain.handle('entries:update', (_event, id: number, input: EntryInput) =>
-    archive.entries.update(id, input)
+  ipcMain.handle('entries:updateContent', (_event, id: number, content: EntryContent) =>
+    archive.entries.updateContent(id, content)
+  )
+  ipcMain.handle('entries:moveToFolder', (_event, id: number, folderId: number | null) =>
+    archive.entries.moveToFolder(id, folderId)
   )
   ipcMain.handle('entries:updateBrainstorm', (_event, id: number, text: string) =>
     archive.entries.updateBrainstorm(id, text)
@@ -339,6 +366,11 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('view:setFocusMode', (_event, on: boolean) => {
     focusMode = on
+    buildMenu()
+  })
+  ipcMain.handle('view:setInspectorOpen', (_event, open: boolean) => {
+    inspectorOpen = open
+    updateSettings({ inspectorOpen: open })
     buildMenu()
   })
   // A native menu at the mouse: resolves to the id of the clicked item, or

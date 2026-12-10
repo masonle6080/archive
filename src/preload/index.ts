@@ -4,6 +4,7 @@ import type {
   AppearanceState,
   ConfirmOptions,
   Entry,
+  EntryContent,
   EntryInput,
   EntrySort,
   EntrySummary,
@@ -21,7 +22,7 @@ import type {
 const mediaBaseUrl =
   process.argv.find((arg) => arg.startsWith('--media-base-url='))?.slice('--media-base-url='.length) ?? ''
 
-const MENU_CHANNELS = ['menu:new-entry', 'menu:toggle-focus'] as const
+const MENU_CHANNELS = ['menu:new-entry', 'menu:toggle-focus', 'menu:toggle-inspector'] as const
 type MenuChannel = (typeof MENU_CHANNELS)[number]
 
 const api = {
@@ -32,8 +33,12 @@ const api = {
     listTrashed: (): Promise<EntrySummary[]> => ipcRenderer.invoke('entries:listTrashed'),
     get: (id: number): Promise<Entry | null> => ipcRenderer.invoke('entries:get', id),
     create: (input: EntryInput): Promise<Entry> => ipcRenderer.invoke('entries:create', input),
-    update: (id: number, input: EntryInput): Promise<Entry> =>
-      ipcRenderer.invoke('entries:update', id, input),
+    /** Saves the title and body only; the brainstorm and folder stay as stored. */
+    updateContent: (id: number, content: EntryContent): Promise<Entry> =>
+      ipcRenderer.invoke('entries:updateContent', id, content),
+    /** Moves an entry to a folder, or out of every folder with null. */
+    moveToFolder: (id: number, folderId: number | null): Promise<void> =>
+      ipcRenderer.invoke('entries:moveToFolder', id, folderId),
     updateBrainstorm: (id: number, text: string): Promise<void> =>
       ipcRenderer.invoke('entries:updateBrainstorm', id, text),
     trash: (id: number): Promise<void> => ipcRenderer.invoke('entries:trash', id),
@@ -68,7 +73,10 @@ const api = {
   },
   view: {
     /** Tells the main process the focus state, for the View menu label. */
-    setFocusMode: (on: boolean): Promise<void> => ipcRenderer.invoke('view:setFocusMode', on)
+    setFocusMode: (on: boolean): Promise<void> => ipcRenderer.invoke('view:setFocusMode', on),
+    /** Tells the main process the inspector state, to save it and label the menu. */
+    setInspectorOpen: (open: boolean): Promise<void> =>
+      ipcRenderer.invoke('view:setInspectorOpen', open)
   },
   /** Shows a native menu at the mouse; resolves to the chosen item id, or null. */
   popupMenu: (items: PopupMenuItem[]): Promise<string | null> =>

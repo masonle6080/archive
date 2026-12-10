@@ -119,6 +119,111 @@ describe('revisions on update', () => {
   })
 })
 
+describe('content update (the editor body save)', () => {
+  it('changes only the title and body, and keeps a brainstorm and folder set since', () => {
+    const entry = fx.archive.entries.create(fullEntry())
+    const notes = fx.archive.entries.createFolder('Notes')
+    // The brainstorm and folder change elsewhere after the editor loaded the entry.
+    fx.archive.entries.updateBrainstorm(entry.id, 'newer ideas')
+    fx.archive.entries.moveToFolder(entry.id, notes.id)
+
+    const saved = fx.archive.entries.updateContent(entry.id, { title: 'Last light', body: 'Dusk.' })
+
+    expect(saved).toMatchObject({
+      title: 'Last light',
+      body: 'Dusk.',
+      brainstorm: 'newer ideas',
+      folderId: notes.id
+    })
+    expect(fx.archive.entries.get(entry.id)).toEqual(saved)
+  })
+
+  it('adds one auto revision with the old content when the content changed', () => {
+    const entry = fx.archive.entries.create(fullEntry())
+
+    fx.archive.entries.updateContent(entry.id, { title: 'Last light', body: 'Dusk.' })
+
+    const revisions = fx.archive.entries.listRevisions(entry.id)
+    expect(revisions).toHaveLength(1)
+    expect(fx.archive.entries.getRevision(entry.id, revisions[0].id)).toMatchObject({
+      title: 'First light',
+      body: 'The sun came up over the ridge.',
+      brainstorm: 'ideas'
+    })
+  })
+
+  it('adds no revision when the title and body are unchanged', () => {
+    const entry = fx.archive.entries.create(fullEntry())
+
+    fx.archive.entries.updateContent(entry.id, { title: entry.title, body: entry.body })
+
+    expect(fx.archive.entries.listRevisions(entry.id)).toEqual([])
+  })
+
+  it('throws for a missing entry', () => {
+    expect(() => fx.archive.entries.updateContent(9999, { title: 'x', body: 'y' })).toThrow(
+      'Entry not found'
+    )
+  })
+})
+
+describe('brainstorm update', () => {
+  it('keeps the title, body, folder, and date modified', () => {
+    const entry = fx.archive.entries.create(fullEntry())
+
+    fx.archive.entries.updateBrainstorm(entry.id, 'new ideas')
+
+    expect(fx.archive.entries.get(entry.id)).toEqual({ ...entry, brainstorm: 'new ideas' })
+  })
+})
+
+describe('move to folder', () => {
+  it('moves the entry between folder lists and counts, and adds no revision', () => {
+    const entry = fx.archive.entries.create(fullEntry())
+    const travel = entry.folderId as number
+    const notes = fx.archive.entries.createFolder('Notes')
+
+    fx.archive.entries.moveToFolder(entry.id, notes.id)
+
+    expect(fx.archive.entries.list(notes.id).map((e) => e.id)).toEqual([entry.id])
+    expect(fx.archive.entries.list(travel)).toEqual([])
+    const counts = Object.fromEntries(fx.archive.entries.listFolders().map((f) => [f.name, f.count]))
+    expect(counts).toEqual({ Travel: 0, Notes: 1 })
+    expect(fx.archive.entries.listRevisions(entry.id)).toEqual([])
+  })
+
+  it('keeps the content and brainstorm', () => {
+    const entry = fx.archive.entries.create(fullEntry())
+    const notes = fx.archive.entries.createFolder('Notes')
+
+    fx.archive.entries.moveToFolder(entry.id, notes.id)
+
+    expect(fx.archive.entries.get(entry.id)).toMatchObject({
+      title: entry.title,
+      body: entry.body,
+      brainstorm: 'ideas',
+      folderId: notes.id
+    })
+  })
+
+  it('takes an entry out of every folder with null', () => {
+    const entry = fx.archive.entries.create(fullEntry())
+
+    fx.archive.entries.moveToFolder(entry.id, null)
+
+    expect(fx.archive.entries.get(entry.id)?.folderId).toBeNull()
+    expect(fx.archive.entries.listFolders().every((f) => f.count === 0)).toBe(true)
+  })
+
+  it('throws for a missing entry or folder and changes nothing', () => {
+    const entry = fx.archive.entries.create(fullEntry())
+
+    expect(() => fx.archive.entries.moveToFolder(9999, entry.folderId)).toThrow('Entry not found')
+    expect(() => fx.archive.entries.moveToFolder(entry.id, 9999)).toThrow()
+    expect(fx.archive.entries.get(entry.id)).toEqual(entry)
+  })
+})
+
 describe('revert to revision', () => {
   it('restores content, keeps the folder, and snapshots the pre-revert content', () => {
     const entry = fx.archive.entries.create(fullEntry())
