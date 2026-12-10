@@ -5,7 +5,8 @@ import {
   Menu,
   ipcMain,
   nativeImage,
-  nativeTheme
+  nativeTheme,
+  dialog
 } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -14,6 +15,7 @@ import type { ThemeSource, Settings, PostInput } from '../shared/types'
 import { openArchive } from './archive'
 import { findFfmpeg } from './ffmpeg'
 import { startMediaServer } from './media-server'
+import { moveDataFolder } from './data-folder'
 
 const iconPath = join(__dirname, '../../build/icon.png')
 
@@ -135,14 +137,26 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
-// Keep the on-disk data directory stable across renames — the display name
-// ("Archive") is decoupled from where the SQLite DB and media files live,
-// so renaming the app again later won't orphan existing posts.
+// The data folder is ~/Library/Application Support/Archive. Before the rename
+// it was .../field-notes, so move it one time. This runs before app ready,
+// so nothing has opened either folder yet.
 app.setName('Archive')
-app.setPath('userData', join(app.getPath('appData'), 'field-notes'))
+const dataDir = join(app.getPath('appData'), 'Archive')
+const legacyDataDir = join(app.getPath('appData'), 'field-notes')
+try {
+  const move = moveDataFolder(legacyDataDir, dataDir)
+  console.log(`[data-folder] ${move}: ${legacyDataDir} -> ${dataDir}`)
+} catch (error) {
+  // Do not start on an empty folder: the next launch would see both folders
+  // and never move the old data.
+  console.error(`[data-folder] move failed: ${legacyDataDir} -> ${dataDir}`, error)
+  dialog.showErrorBox('Archive could not move its data folder', `${legacyDataDir}\n\n${String(error)}`)
+  app.exit(1)
+}
+app.setPath('userData', dataDir)
 
 app.whenReady().then(async () => {
-  electronApp.setAppUserModelId('com.fieldnotes.app')
+  electronApp.setAppUserModelId('com.archive.app')
 
   // Restore the user's theme choice before anything paints — nativeTheme
   // doesn't persist this itself across launches.

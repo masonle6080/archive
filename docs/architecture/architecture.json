@@ -29,7 +29,7 @@
       "depends_on": [],
       "data_in": "Entry text, categories, image and video files, and settings from the user",
       "data_out": "Rendered entries, a SQLite database, copied media files, and a settings file on the local disk",
-      "notes": "There is no server and no network sync. All data stays in ~/Library/Application Support/field-notes. There are no tests in the repository.",
+      "notes": "There is no server and no network sync. All data stays in ~/Library/Application Support/Archive. There are no tests in the repository.",
       "actors": [
         "The single local user, who writes and reads entries"
       ],
@@ -204,7 +204,7 @@
       ],
       "data_in": "IPC invoke calls from the preload bridge, media:// requests from the renderer, menu clicks",
       "data_out": "IPC replies with PostDetail, PostSummary, Category, Revision, and Settings objects; media file bytes; menu events",
-      "notes": "The app name is 'Archive', but userData is fixed to appData/field-notes so that a rename does not lose data. The window runs with sandbox: false.",
+      "notes": "The app name is 'Archive', and userData is appData/Archive. A one-time step at launch (data-folder.ts) moves the data folder there from its old location. The window runs with sandbox: false.",
       "technology": "TypeScript, Electron 43, Node.js, better-sqlite3 13, @electron-toolkit/utils, built with electron-vite 5",
       "entry_point": "src/main/index.ts (built to out/main/index.js, the package.json main)",
       "start_deploy": "Run 'npm run dev' for development. 'npm run package' builds and makes an unsigned macOS app folder in dist/ with electron-builder.",
@@ -398,7 +398,7 @@
       ],
       "data_in": "IPC invoke calls, media:// requests, app lifecycle events",
       "data_out": "IPC replies, HTTP-like responses for media, events to the renderer",
-      "notes": "app.setPath('userData', appData/field-notes) runs before app ready. Changing it would hide all existing data.",
+      "notes": "Before app ready, moveDataFolder moves the old data folder to appData/Archive (never over an existing Archive folder), then app.setPath('userData', appData/Archive) runs.",
       "history": [
         {
           "rev": 1,

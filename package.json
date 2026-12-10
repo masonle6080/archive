@@ -1,7 +1,8 @@
 {
   "name": "archive",
+  "productName": "Archive",
   "version": "0.1.0",
-  "description": "A private, local blog app for writing and browsing your own posts.",
+  "description": "Archive: a private, local macOS writing app.",
   "main": "./out/main/index.js",
   "author": "you",
   "private": true,
