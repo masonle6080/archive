@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import Database from 'better-sqlite3'
 import { entryInput, useArchiveFixture } from './archive-fixture'
 import type { EntryInput } from '../shared/types'
 
@@ -229,5 +230,117 @@ describe('thoughts', () => {
       'second idea',
       'first idea'
     ])
+  })
+})
+
+describe('entry list for the shell', () => {
+  // A raw handle lets a test set timestamps; the archive still opens it.
+  function withHandle(): Database.Database {
+    const db = new Database(':memory:')
+    fx.reopen({ db })
+    return db
+  }
+
+  function setTimes(db: Database.Database, id: number, created: string, updated: string): void {
+    db.prepare(`UPDATE entry SET created_at = ?, updated_at = ? WHERE id = ?`).run(created, updated, id)
+  }
+
+  it('sorts by date modified by default, newest first', () => {
+    const db = withHandle()
+    const a = fx.archive.entries.create(entryInput({ title: 'Alpha' }))
+    const b = fx.archive.entries.create(entryInput({ title: 'beta' }))
+    const c = fx.archive.entries.create(entryInput({ title: 'Gamma' }))
+    setTimes(db, a.id, '2026-01-01 10:00:00', '2026-03-01 10:00:00')
+    setTimes(db, b.id, '2026-02-01 10:00:00', '2026-01-15 10:00:00')
+    setTimes(db, c.id, '2026-03-01 10:00:00', '2026-02-01 10:00:00')
+
+    expect(fx.archive.entries.list(null).map((e) => e.title)).toEqual(['Alpha', 'Gamma', 'beta'])
+    expect(fx.archive.entries.list(null, 'modified').map((e) => e.title)).toEqual([
+      'Alpha',
+      'Gamma',
+      'beta'
+    ])
+  })
+
+  it('sorts by date created, newest first', () => {
+    const db = withHandle()
+    const a = fx.archive.entries.create(entryInput({ title: 'Alpha' }))
+    const b = fx.archive.entries.create(entryInput({ title: 'beta' }))
+    setTimes(db, a.id, '2026-01-01 10:00:00', '2026-03-01 10:00:00')
+    setTimes(db, b.id, '2026-02-01 10:00:00', '2026-01-15 10:00:00')
+
+    expect(fx.archive.entries.list(null, 'created').map((e) => e.title)).toEqual(['beta', 'Alpha'])
+  })
+
+  it('sorts by title A to Z, ignoring case', () => {
+    fx.archive.entries.create(entryInput({ title: 'gamma' }))
+    fx.archive.entries.create(entryInput({ title: 'Alpha' }))
+    fx.archive.entries.create(entryInput({ title: 'beta' }))
+
+    expect(fx.archive.entries.list(null, 'title').map((e) => e.title)).toEqual([
+      'Alpha',
+      'beta',
+      'gamma'
+    ])
+  })
+
+  it('sorts a folder list the same way', () => {
+    const folder = fx.archive.entries.createFolder('Notes')
+    fx.archive.entries.create(entryInput({ title: 'b', folderId: folder.id }))
+    fx.archive.entries.create(entryInput({ title: 'a', folderId: folder.id }))
+    fx.archive.entries.create(entryInput({ title: 'c' }))
+
+    expect(fx.archive.entries.list(folder.id, 'title').map((e) => e.title)).toEqual(['a', 'b'])
+  })
+
+  it('gives each summary a one-line preview of the body without Markdown or media', () => {
+    fx.archive.entries.create(
+      entryInput({
+        body: '![cover](archive-media://a.jpg)\n\n<video src="archive-media://b.mp4"></video>\n\n## The **long** walk\n\nSecond line.'
+      })
+    )
+
+    expect(fx.archive.entries.list(null)[0].preview).toBe('The long walk')
+  })
+
+  it('All Entries excludes trashed entries, and Recently Deleted lists only them', () => {
+    const db = withHandle()
+    const kept = fx.archive.entries.create(entryInput({ title: 'Kept' }))
+    const first = fx.archive.entries.create(entryInput({ title: 'Gone first' }))
+    const second = fx.archive.entries.create(entryInput({ title: 'Gone second' }))
+    fx.archive.entries.trash(first.id)
+    fx.archive.entries.trash(second.id)
+    db.prepare(`UPDATE entry SET deleted_at = '2026-01-01 10:00:00' WHERE id = ?`).run(first.id)
+    db.prepare(`UPDATE entry SET deleted_at = '2026-01-02 10:00:00' WHERE id = ?`).run(second.id)
+
+    expect(fx.archive.entries.list(null).map((e) => e.id)).toEqual([kept.id])
+    expect(fx.archive.entries.listTrashed().map((e) => e.title)).toEqual([
+      'Gone second',
+      'Gone first'
+    ])
+    expect(fx.archive.entries.listTrashed()[0].preview).toBe('The sun came up over the ridge.')
+  })
+})
+
+describe('thought count', () => {
+  it('counts the thoughts', () => {
+    expect(fx.archive.entries.countThoughts()).toBe(0)
+
+    fx.archive.entries.createThought('one')
+    fx.archive.entries.createThought('two')
+
+    expect(fx.archive.entries.countThoughts()).toBe(2)
+  })
+})
+
+describe('folder reorder', () => {
+  it('keeps the new order after more folders are added', () => {
+    const a = fx.archive.entries.createFolder('A')
+    const b = fx.archive.entries.createFolder('B')
+    fx.archive.entries.reorderFolders([b.id, a.id])
+
+    fx.archive.entries.createFolder('C')
+
+    expect(fx.archive.entries.listFolders().map((f) => f.name)).toEqual(['B', 'A', 'C'])
   })
 })

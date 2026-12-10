@@ -2,12 +2,14 @@ import type Database from 'better-sqlite3'
 import type {
   Entry,
   EntryInput,
+  EntrySort,
   EntrySummary,
   Folder,
   Revision,
   RevisionDetail,
   Thought
 } from '../shared/types'
+import { previewLine } from '../shared/preview'
 
 /** An entry's content: everything a revision captures. */
 type Content = Pick<EntryInput, 'title' | 'body' | 'brainstorm'>
@@ -43,8 +45,13 @@ interface RevisionRow {
 }
 
 export interface EntryStore {
-  /** Entries not in the trash, newest first; all of them when `folderId` is null. */
-  list(folderId: number | null): EntrySummary[]
+  /**
+   * Entries not in the trash; all of them when `folderId` is null. Sorted by
+   * date modified (the default) or created, newest first, or by title A to Z.
+   */
+  list(folderId: number | null, sort?: EntrySort): EntrySummary[]
+  /** Entries in Recently Deleted, most recently deleted first. */
+  listTrashed(): EntrySummary[]
   /** An entry by id, trashed or not; null when there is none. */
   get(id: number): Entry | null
   create(input: EntryInput): Entry
@@ -68,6 +75,7 @@ export interface EntryStore {
   /** Thoughts, newest first. */
   listThoughts(): Thought[]
   createThought(text: string): Thought
+  countThoughts(): number
 }
 
 // The entry store reads and writes entries, folders, revisions, and thoughts
@@ -85,29 +93,47 @@ export function createEntryStore(db: Database.Database, sweep: () => void): Entr
       folderId: row.folder_id,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
-      deletedAt: row.deleted_at
+      deletedAt: row.deleted_at,
+      preview: previewLine(row.body)
     }
   }
 
   function toEntry(row: EntryRow): Entry {
-    return { ...toSummary(row), body: row.body, brainstorm: row.brainstorm }
+    const { preview: _preview, ...summary } = toSummary(row)
+    return { ...summary, body: row.body, brainstorm: row.brainstorm }
   }
 
-  function list(folderId: number | null): EntrySummary[] {
+  const ORDER_BY: Record<EntrySort, string> = {
+    modified: 'updated_at DESC, id DESC',
+    created: 'created_at DESC, id DESC',
+    title: 'title COLLATE NOCASE ASC, id ASC'
+  }
+
+  function list(folderId: number | null, sort: EntrySort = 'modified'): EntrySummary[] {
+    const orderBy = ORDER_BY[sort] ?? ORDER_BY.modified
     const rows =
       folderId === null
         ? db
             .prepare(
-              `SELECT ${ENTRY_COLUMNS} FROM entry
-               WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC`
+              `SELECT ${ENTRY_COLUMNS} FROM entry WHERE deleted_at IS NULL ORDER BY ${orderBy}`
             )
             .all()
         : db
             .prepare(
               `SELECT ${ENTRY_COLUMNS} FROM entry
-               WHERE deleted_at IS NULL AND folder_id = ? ORDER BY created_at DESC, id DESC`
+               WHERE deleted_at IS NULL AND folder_id = ? ORDER BY ${orderBy}`
             )
             .all(folderId)
+    return (rows as EntryRow[]).map(toSummary)
+  }
+
+  function listTrashed(): EntrySummary[] {
+    const rows = db
+      .prepare(
+        `SELECT ${ENTRY_COLUMNS} FROM entry
+         WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC`
+      )
+      .all()
     return (rows as EntryRow[]).map(toSummary)
   }
 
@@ -293,8 +319,13 @@ export function createEntryStore(db: Database.Database, sweep: () => void): Entr
       .get(Number(result.lastInsertRowid)) as Thought
   }
 
+  function countThoughts(): number {
+    return (db.prepare(`SELECT COUNT(*) AS n FROM thought`).get() as { n: number }).n
+  }
+
   return {
     list,
+    listTrashed,
     get,
     create,
     update,
@@ -312,6 +343,7 @@ export function createEntryStore(db: Database.Database, sweep: () => void): Entr
     deleteFolder,
     reorderFolders,
     listThoughts,
-    createThought
+    createThought,
+    countThoughts
   }
 }

@@ -6,12 +6,21 @@ import {
   ipcMain,
   nativeImage,
   nativeTheme,
-  dialog
+  dialog,
+  systemPreferences
 } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { getThemeSource, setThemeSource, getSettings, updateSettings } from './settings'
-import type { ThemeSource, Settings, EntryInput } from '../shared/types'
+import type {
+  AppearanceState,
+  ConfirmOptions,
+  EntryInput,
+  EntrySort,
+  PopupMenuItem,
+  Settings,
+  ThemeSource
+} from '../shared/types'
 import { openArchive } from './archive'
 import { findFfmpeg } from './ffmpeg'
 import { startMediaServer } from './media-server'
@@ -27,7 +36,13 @@ function createWindow(mediaBaseUrl: string): BrowserWindow {
     minHeight: 600,
     show: false,
     titleBarStyle: 'hiddenInset',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1815' : '#f5f1e8',
+    // Center the traffic lights in the 52px toolbar row.
+    trafficLightPosition: { x: 20, y: 18 },
+    // The sidebar is see-through: the page paints no background there, so the
+    // window's sidebar vibrancy shows. The other panes paint their own.
+    vibrancy: 'sidebar',
+    visualEffectState: 'followWindow',
+    backgroundColor: '#00000000',
     icon: nativeImage.createFromPath(iconPath),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -57,6 +72,39 @@ function createWindow(mediaBaseUrl: string): BrowserWindow {
 
 function send(channel: string): void {
   BrowserWindow.getFocusedWindow()?.webContents.send(channel)
+}
+
+// The macOS accent color as #rrggbb. getAccentColor returns RRGGBBAA.
+function accentColor(): string {
+  try {
+    return `#${systemPreferences.getAccentColor().slice(0, 6)}`
+  } catch {
+    return '#007aff'
+  }
+}
+
+function appearanceState(): AppearanceState {
+  return {
+    themeSource: nativeTheme.themeSource,
+    dark: nativeTheme.shouldUseDarkColors,
+    accent: accentColor()
+  }
+}
+
+// Pushes the theme and accent to every window. macOS reports an accent change
+// through a distributed notification; the theme through nativeTheme.
+function broadcastAppearance(): void {
+  const state = appearanceState()
+  for (const win of BrowserWindow.getAllWindows()) {
+    win.webContents.send('appearance:updated', state)
+  }
+}
+
+function setTheme(source: ThemeSource): void {
+  nativeTheme.themeSource = source
+  setThemeSource(source)
+  buildMenu()
+  broadcastAppearance()
 }
 
 function buildMenu(): void {
@@ -106,18 +154,18 @@ function buildMenu(): void {
       ]
     },
     {
-      label: 'Entry',
-      submenu: [
-        {
-          label: 'Save',
-          accelerator: 'CmdOrCtrl+S',
-          click: () => send('menu:save')
-        }
-      ]
-    },
-    {
       label: 'View',
       submenu: [
+        {
+          label: 'Appearance',
+          submenu: (['system', 'light', 'dark'] as const).map((source) => ({
+            label: source === 'system' ? 'System' : source === 'light' ? 'Light' : 'Dark',
+            type: 'radio' as const,
+            checked: nativeTheme.themeSource === source,
+            click: () => setTheme(source)
+          }))
+        },
+        { type: 'separator' as const },
         { role: 'reload' as const },
         { role: 'toggleDevTools' as const },
         { type: 'separator' as const },
@@ -140,18 +188,26 @@ function buildMenu(): void {
 // The data folder is ~/Library/Application Support/Archive. Before the rename
 // it was .../field-notes, so move it one time. This runs before app ready,
 // so nothing has opened either folder yet.
+//
+// For development and tests, ARCHIVE_DATA_DIR names another data folder. The
+// app then uses it as is and never moves the legacy folder.
 app.setName('Archive')
-const dataDir = join(app.getPath('appData'), 'Archive')
-const legacyDataDir = join(app.getPath('appData'), 'field-notes')
-try {
-  const move = moveDataFolder(legacyDataDir, dataDir)
-  console.log(`[data-folder] ${move}: ${legacyDataDir} -> ${dataDir}`)
-} catch (error) {
-  // Do not start on an empty folder: the next launch would see both folders
-  // and never move the old data.
-  console.error(`[data-folder] move failed: ${legacyDataDir} -> ${dataDir}`, error)
-  dialog.showErrorBox('Archive could not move its data folder', `${legacyDataDir}\n\n${String(error)}`)
-  app.exit(1)
+const dataDirOverride = process.env['ARCHIVE_DATA_DIR']
+const dataDir = dataDirOverride || join(app.getPath('appData'), 'Archive')
+if (dataDirOverride) {
+  console.log(`[data-folder] ARCHIVE_DATA_DIR: ${dataDir}`)
+} else {
+  const legacyDataDir = join(app.getPath('appData'), 'field-notes')
+  try {
+    const move = moveDataFolder(legacyDataDir, dataDir)
+    console.log(`[data-folder] ${move}: ${legacyDataDir} -> ${dataDir}`)
+  } catch (error) {
+    // Do not start on an empty folder: the next launch would see both folders
+    // and never move the old data.
+    console.error(`[data-folder] move failed: ${legacyDataDir} -> ${dataDir}`, error)
+    dialog.showErrorBox('Archive could not move its data folder', `${legacyDataDir}\n\n${String(error)}`)
+    app.exit(1)
+  }
 }
 app.setPath('userData', dataDir)
 
@@ -162,11 +218,15 @@ app.whenReady().then(async () => {
   // doesn't persist this itself across launches.
   nativeTheme.themeSource = getThemeSource()
 
-  nativeTheme.on('updated', () => {
-    for (const win of BrowserWindow.getAllWindows()) {
-      win.webContents.send('theme:updated', { shouldUseDarkColors: nativeTheme.shouldUseDarkColors })
-    }
-  })
+  nativeTheme.on('updated', broadcastAppearance)
+  // Windows and Linux report accent changes here; macOS posts a distributed
+  // notification instead.
+  systemPreferences.on('accent-color-changed', broadcastAppearance)
+  if (process.platform === 'darwin') {
+    systemPreferences.subscribeNotification('AppleColorPreferencesChangedNotification', () =>
+      broadcastAppearance()
+    )
+  }
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
@@ -199,17 +259,14 @@ app.whenReady().then(async () => {
   app.on('will-quit', () => void mediaServer.close())
 
   ipcMain.handle('app:getVersion', () => app.getVersion())
-  ipcMain.handle('theme:get', () => ({
-    themeSource: nativeTheme.themeSource,
-    shouldUseDarkColors: nativeTheme.shouldUseDarkColors
-  }))
-  ipcMain.handle('theme:set', (_event, source: ThemeSource) => {
-    nativeTheme.themeSource = source
-    setThemeSource(source)
-  })
+  ipcMain.handle('appearance:get', () => appearanceState())
+  ipcMain.handle('theme:set', (_event, source: ThemeSource) => setTheme(source))
   ipcMain.handle('settings:get', () => getSettings())
   ipcMain.handle('settings:update', (_event, patch: Partial<Settings>) => updateSettings(patch))
-  ipcMain.handle('entries:list', (_event, folderId: number | null) => archive.entries.list(folderId))
+  ipcMain.handle('entries:list', (_event, folderId: number | null, sort?: EntrySort) =>
+    archive.entries.list(folderId, sort)
+  )
+  ipcMain.handle('entries:listTrashed', () => archive.entries.listTrashed())
   ipcMain.handle('entries:get', (_event, id: number) => archive.entries.get(id))
   ipcMain.handle('entries:create', (_event, input: EntryInput) => archive.entries.create(input))
   ipcMain.handle('entries:update', (_event, id: number, input: EntryInput) =>
@@ -241,24 +298,47 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle('thoughts:list', () => archive.entries.listThoughts())
   ipcMain.handle('thoughts:create', (_event, text: string) => archive.entries.createThought(text))
+  ipcMain.handle('thoughts:count', () => archive.entries.countThoughts())
   ipcMain.handle('media:import', (_event, sourcePath: string) => archive.media.import(sourcePath))
-  ipcMain.handle('folders:contextMenu', (event) => {
-    return new Promise<'rename' | 'delete' | null>((resolve) => {
-      let resolved = false
-      const settle = (value: 'rename' | 'delete' | null): void => {
-        if (resolved) return
-        resolved = true
-        resolve(value)
-      }
-      const menu = Menu.buildFromTemplate([
-        { label: 'Rename', click: () => settle('rename') },
-        { label: 'Delete', click: () => settle('delete') }
-      ])
+  // A native menu at the mouse: resolves to the id of the clicked item, or
+  // null when the menu closes with no choice.
+  ipcMain.handle('menu:popup', (event, items: PopupMenuItem[]) => {
+    return new Promise<string | null>((resolve) => {
+      const menu = Menu.buildFromTemplate(
+        items.map((item): Electron.MenuItemConstructorOptions =>
+          item.type === 'separator'
+            ? { type: 'separator' }
+            : {
+                label: item.label,
+                type: item.checked === undefined ? 'normal' : 'checkbox',
+                checked: item.checked,
+                enabled: item.enabled ?? true,
+                click: () => resolve(item.id)
+              }
+        )
+      )
       menu.popup({
         window: BrowserWindow.fromWebContents(event.sender) ?? undefined,
-        callback: () => settle(null)
+        // On macOS the close callback can run before the click handler, so
+        // let a click that is on its way win. A resolved promise ignores the
+        // later call.
+        callback: () => setTimeout(() => resolve(null), 100)
       })
     })
+  })
+  // A confirmation attached to the window, which macOS shows as a sheet.
+  ipcMain.handle('dialog:confirm', async (event, options: ConfirmOptions) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const box: Electron.MessageBoxOptions = {
+      type: 'warning',
+      message: options.message,
+      detail: options.detail,
+      buttons: [options.confirmLabel, 'Cancel'],
+      defaultId: 0,
+      cancelId: 1
+    }
+    const { response } = win ? await dialog.showMessageBox(win, box) : await dialog.showMessageBox(box)
+    return response === 0
   })
 
   buildMenu()

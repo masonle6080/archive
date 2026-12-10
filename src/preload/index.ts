@@ -1,16 +1,19 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import type {
+  AppearanceState,
+  ConfirmOptions,
   Entry,
   EntryInput,
+  EntrySort,
   EntrySummary,
   Folder,
   ImportedMedia,
+  PopupMenuItem,
   Revision,
   RevisionDetail,
   Thought,
   ThemeSource,
-  ThemeState,
   Settings
 } from '../shared/types'
 
@@ -18,14 +21,15 @@ import type {
 const mediaBaseUrl =
   process.argv.find((arg) => arg.startsWith('--media-base-url='))?.slice('--media-base-url='.length) ?? ''
 
-const MENU_CHANNELS = ['menu:new-entry', 'menu:save'] as const
+const MENU_CHANNELS = ['menu:new-entry'] as const
 type MenuChannel = (typeof MENU_CHANNELS)[number]
 
 const api = {
   getVersion: (): Promise<string> => ipcRenderer.invoke('app:getVersion'),
   entries: {
-    list: (folderId: number | null): Promise<EntrySummary[]> =>
-      ipcRenderer.invoke('entries:list', folderId),
+    list: (folderId: number | null, sort?: EntrySort): Promise<EntrySummary[]> =>
+      ipcRenderer.invoke('entries:list', folderId, sort),
+    listTrashed: (): Promise<EntrySummary[]> => ipcRenderer.invoke('entries:listTrashed'),
     get: (id: number): Promise<Entry | null> => ipcRenderer.invoke('entries:get', id),
     create: (input: EntryInput): Promise<Entry> => ipcRenderer.invoke('entries:create', input),
     update: (id: number, input: EntryInput): Promise<Entry> =>
@@ -47,12 +51,12 @@ const api = {
     create: (name: string): Promise<Folder> => ipcRenderer.invoke('folders:create', name),
     rename: (id: number, name: string): Promise<void> => ipcRenderer.invoke('folders:rename', id, name),
     delete: (id: number): Promise<void> => ipcRenderer.invoke('folders:delete', id),
-    reorder: (orderedIds: number[]): Promise<void> => ipcRenderer.invoke('folders:reorder', orderedIds),
-    contextMenu: (): Promise<'rename' | 'delete' | null> => ipcRenderer.invoke('folders:contextMenu')
+    reorder: (orderedIds: number[]): Promise<void> => ipcRenderer.invoke('folders:reorder', orderedIds)
   },
   thoughts: {
     list: (): Promise<Thought[]> => ipcRenderer.invoke('thoughts:list'),
-    create: (text: string): Promise<Thought> => ipcRenderer.invoke('thoughts:create', text)
+    create: (text: string): Promise<Thought> => ipcRenderer.invoke('thoughts:create', text),
+    count: (): Promise<number> => ipcRenderer.invoke('thoughts:count')
   },
   media: {
     baseUrl: mediaBaseUrl,
@@ -60,20 +64,25 @@ const api = {
       ipcRenderer.invoke('media:import', sourcePath),
     getPathForFile: (file: File): string => webUtils.getPathForFile(file)
   },
+  /** Shows a native menu at the mouse; resolves to the chosen item id, or null. */
+  popupMenu: (items: PopupMenuItem[]): Promise<string | null> =>
+    ipcRenderer.invoke('menu:popup', items),
+  /** Shows a native confirmation sheet; resolves to true when confirmed. */
+  confirm: (options: ConfirmOptions): Promise<boolean> => ipcRenderer.invoke('dialog:confirm', options),
   onMenu: (channel: MenuChannel, callback: () => void): (() => void) => {
     if (!MENU_CHANNELS.includes(channel)) throw new Error(`Unknown menu channel: ${channel}`)
     const listener = (): void => callback()
     ipcRenderer.on(channel, listener)
     return () => ipcRenderer.removeListener(channel, listener)
   },
-  theme: {
-    get: (): Promise<ThemeState> => ipcRenderer.invoke('theme:get'),
-    set: (source: ThemeSource): Promise<void> => ipcRenderer.invoke('theme:set', source),
-    onUpdate: (callback: (state: { shouldUseDarkColors: boolean }) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, state: { shouldUseDarkColors: boolean }): void =>
+  appearance: {
+    get: (): Promise<AppearanceState> => ipcRenderer.invoke('appearance:get'),
+    setTheme: (source: ThemeSource): Promise<void> => ipcRenderer.invoke('theme:set', source),
+    onUpdate: (callback: (state: AppearanceState) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, state: AppearanceState): void =>
         callback(state)
-      ipcRenderer.on('theme:updated', listener)
-      return () => ipcRenderer.removeListener('theme:updated', listener)
+      ipcRenderer.on('appearance:updated', listener)
+      return () => ipcRenderer.removeListener('appearance:updated', listener)
     }
   },
   settings: {

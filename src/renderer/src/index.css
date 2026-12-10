@@ -2,118 +2,202 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Archive's token set, after the macOS Human Interface Guidelines.
+   - Labels are one color at four alpha levels (primary to quaternary).
+   - Separators and fills are translucent, so they read on vibrancy too.
+   - --accent is the macOS accent color, set at runtime from the main process
+     (see lib/appearance.ts). The value here is the fallback (system blue).
+   Colors used with Tailwind opacity modifiers are RGB triplets. */
 @layer base {
-  /* Matches the Memnon frontend: dark is its charcoal surfaces, ivory text and
-     parchment accent; light is a warm counterpart of the same steps. */
   :root {
-    --color-paper: 247 245 240;
+    color-scheme: light;
+    --accent: 0 122 255;
+    --content: 255 255 255;
+    --red: 255 59 48;
 
-    --color-line-50: 239 236 229;
-    --color-line-100: 231 227 218;
-    --color-line-200: 220 215 204;
-    --color-line-300: 201 195 182;
+    --label: rgba(0, 0, 0, 0.85);
+    --label-2: rgba(0, 0, 0, 0.5);
+    --label-3: rgba(0, 0, 0, 0.26);
+    --label-4: rgba(0, 0, 0, 0.1);
 
-    --color-ink-300: 170 164 153;
-    --color-ink-400: 134 130 122;
-    --color-ink-500: 107 103 95;
-    --color-ink-600: 85 81 74;
-    --color-ink-700: 58 55 50;
-    --color-ink-800: 31 29 26;
-    --color-ink-900: 18 17 15;
+    --separator: rgba(0, 0, 0, 0.1);
 
-    --color-accent-400: 179 166 133;
-    --color-accent-500: 133 117 83;
-    --color-accent-600: 107 93 64;
+    --fill-1: rgba(0, 0, 0, 0.1);
+    --fill-2: rgba(0, 0, 0, 0.08);
+    --fill-3: rgba(0, 0, 0, 0.05);
+    --fill-4: rgba(0, 0, 0, 0.03);
 
-    --color-rose-600: 162 76 70;
+    /* A selected row when its list does not have focus. */
+    --selection-inactive: rgba(0, 0, 0, 0.1);
   }
 
   .dark {
-    --color-paper: 25 25 25;
+    color-scheme: dark;
+    --content: 30 30 30;
+    --red: 255 69 58;
 
-    --color-line-50: 33 33 33;
-    --color-line-100: 40 40 40;
-    --color-line-200: 54 54 54;
-    --color-line-300: 71 71 71;
+    --label: rgba(255, 255, 255, 0.85);
+    --label-2: rgba(255, 255, 255, 0.55);
+    --label-3: rgba(255, 255, 255, 0.25);
+    --label-4: rgba(255, 255, 255, 0.1);
 
-    --color-ink-300: 96 93 87;
-    --color-ink-400: 134 130 122;
-    --color-ink-500: 157 152 143;
-    --color-ink-600: 179 174 164;
-    --color-ink-700: 211 206 196;
-    --color-ink-800: 236 232 223;
-    --color-ink-900: 245 242 236;
+    --separator: rgba(255, 255, 255, 0.1);
 
-    --color-accent-400: 168 157 134;
-    --color-accent-500: 219 208 184;
-    --color-accent-600: 201 189 163;
+    --fill-1: rgba(255, 255, 255, 0.1);
+    --fill-2: rgba(255, 255, 255, 0.08);
+    --fill-3: rgba(255, 255, 255, 0.05);
+    --fill-4: rgba(255, 255, 255, 0.03);
 
-    --color-rose-600: 217 140 132;
+    --selection-inactive: rgba(255, 255, 255, 0.1);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    /* Transparent, so the window's sidebar vibrancy shows behind the sidebar. */
+    background: transparent;
   }
 
   body {
-    @apply bg-paper text-ink-700 font-sans antialiased;
+    @apply text-label font-sans text-[13px] leading-[1.35] antialiased;
+    /* Mac apps do not select interface text, and use the arrow cursor. */
+    user-select: none;
+    cursor: default;
   }
 
-  /* macOS "Always show scrollbars" renders Chromium's default gray track
-     even on short pages, reading as a stray UI element — style it to sit
-     quietly instead of matching the OS chrome. */
-  main::-webkit-scrollbar {
-    width: 10px;
+  button {
+    cursor: default;
   }
-  main::-webkit-scrollbar-track {
-    background: transparent;
+
+  input,
+  textarea,
+  [contenteditable='true'],
+  .selectable {
+    user-select: text;
   }
-  main::-webkit-scrollbar-thumb {
-    background-color: rgb(var(--color-ink-300) / 0.5);
-    border: 3px solid transparent;
-    background-clip: content-box;
-    border-radius: 9999px;
+
+  :focus {
+    outline: none;
   }
-  main::-webkit-scrollbar-thumb:hover {
-    background-color: rgb(var(--color-ink-400) / 0.7);
+
+  :focus-visible {
+    outline: 3px solid rgb(var(--accent) / 0.5);
+    outline-offset: -1px;
+    border-radius: 6px;
+  }
+
+  /* A role=listbox shows its focus through the selected row, not a ring. */
+  [role='listbox']:focus-visible {
+    outline: none;
   }
 }
 
 @layer components {
-  .prose-journal {
-    @apply text-ink-700 leading-7;
+  /* A unified toolbar row: as tall as the traffic-light area, and a handle to
+     drag the window. Controls in it opt out of the drag region. */
+  .toolbar {
+    height: 52px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    -webkit-app-region: drag;
   }
-  .prose-journal h1,
-  .prose-journal h2,
-  .prose-journal h3 {
-    @apply font-semibold tracking-tight text-ink-800 mt-8 mb-3;
+  .toolbar button,
+  .toolbar input,
+  .toolbar [role='button'] {
+    -webkit-app-region: no-drag;
   }
-  .prose-journal h1,
-  .prose-journal h2 {
-    @apply font-serif font-medium;
+
+  /* An icon button in a toolbar. */
+  .tool-button {
+    @apply flex h-7 min-w-7 items-center justify-center rounded-sm px-1 text-label-2;
   }
-  .prose-journal p {
-    @apply mb-5;
+  .tool-button:hover:not(:disabled) {
+    @apply bg-fill-2 text-label;
   }
-  .prose-journal a {
-    @apply text-accent-600 underline underline-offset-4 decoration-accent-600/30 hover:decoration-accent-600;
+  .tool-button:active:not(:disabled) {
+    @apply bg-fill-1;
   }
-  .prose-journal img {
-    @apply rounded-md my-6;
+  .tool-button:disabled {
+    @apply text-label-3;
   }
-  .prose-journal blockquote {
-    @apply border-l-2 border-line-300 pl-4 text-ink-500;
+
+  /* The entry body as rendered Markdown, in New York. */
+  .entry-body {
+    @apply font-serif text-[17px] leading-[1.6] text-label;
   }
-  .prose-journal ul,
-  .prose-journal ol {
-    @apply mb-5 pl-5;
+  .entry-body > * + * {
+    margin-top: 0.9em;
   }
-  .prose-journal ul {
-    @apply list-disc;
+  .entry-body h1,
+  .entry-body h2,
+  .entry-body h3 {
+    @apply font-semibold leading-tight;
+    margin-top: 1.4em;
   }
-  .prose-journal ol {
-    @apply list-decimal;
+  .entry-body h1 {
+    font-size: 1.5em;
   }
-  .prose-journal li {
-    @apply mb-1;
+  .entry-body h2 {
+    font-size: 1.3em;
   }
-  .prose-journal code {
-    @apply font-mono text-[0.875em] bg-line-100 px-1 py-0.5 rounded;
+  .entry-body h3 {
+    font-size: 1.1em;
+  }
+  .entry-body a {
+    @apply text-accent underline decoration-accent/40 underline-offset-2;
+  }
+  .entry-body img,
+  .entry-body video {
+    @apply rounded-md;
+    max-width: 100%;
+  }
+  .entry-body blockquote {
+    @apply border-l-2 pl-4 text-label-2;
+    border-color: var(--separator);
+  }
+  .entry-body ul {
+    @apply list-disc pl-6;
+  }
+  .entry-body ol {
+    @apply list-decimal pl-6;
+  }
+  .entry-body li + li {
+    margin-top: 0.25em;
+  }
+  .entry-body code {
+    @apply rounded-sm bg-fill-3 px-1 font-mono text-[0.85em];
+  }
+  .entry-body pre {
+    @apply overflow-x-auto rounded-md bg-fill-3 p-3 font-mono text-[13px];
+  }
+  .entry-body pre code {
+    @apply bg-transparent p-0;
+  }
+  .entry-body hr {
+    border: 0;
+    border-top: 0.5px solid var(--separator);
+  }
+}
+
+/* Thin, quiet scrollbars, like overlay scrollers, even when macOS is set to
+   always show scroll bars. */
+@layer base {
+  ::-webkit-scrollbar {
+    width: 11px;
+    height: 11px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--label-4);
+    border: 3px solid transparent;
+    background-clip: content-box;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--label-3);
   }
 }

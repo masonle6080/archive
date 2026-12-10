@@ -1,25 +1,30 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
 import type {
+  AppearanceState,
+  ConfirmOptions,
   Entry,
   EntryInput,
+  EntrySort,
   EntrySummary,
   Folder,
   ImportedMedia,
+  PopupMenuItem,
   Revision,
   RevisionDetail,
   Thought,
   ThemeSource,
-  ThemeState,
   Settings
 } from '../shared/types'
 
-type MenuChannel = 'menu:new-entry' | 'menu:save'
+type MenuChannel = 'menu:new-entry'
 
 interface Api {
   getVersion: () => Promise<string>
   entries: {
-    /** Entries not in the trash; all of them when `folderId` is null. */
-    list: (folderId: number | null) => Promise<EntrySummary[]>
+    /** Entries not in the trash, sorted; all of them when `folderId` is null. */
+    list: (folderId: number | null, sort?: EntrySort) => Promise<EntrySummary[]>
+    /** Entries in Recently Deleted, most recently deleted first. */
+    listTrashed: () => Promise<EntrySummary[]>
     get: (id: number) => Promise<Entry | null>
     create: (input: EntryInput) => Promise<Entry>
     update: (id: number, input: EntryInput) => Promise<Entry>
@@ -37,11 +42,11 @@ interface Api {
     rename: (id: number, name: string) => Promise<void>
     delete: (id: number) => Promise<void>
     reorder: (orderedIds: number[]) => Promise<void>
-    contextMenu: () => Promise<'rename' | 'delete' | null>
   }
   thoughts: {
     list: () => Promise<Thought[]>
     create: (text: string) => Promise<Thought>
+    count: () => Promise<number>
   }
   media: {
     /** `http://127.0.0.1:<port>/<secret>/`; append an encoded file name. */
@@ -49,11 +54,15 @@ interface Api {
     import: (sourcePath: string) => Promise<ImportedMedia>
     getPathForFile: (file: File) => string
   }
+  /** Shows a native menu at the mouse; resolves to the chosen item id, or null. */
+  popupMenu: (items: PopupMenuItem[]) => Promise<string | null>
+  /** Shows a native confirmation sheet; resolves to true when confirmed. */
+  confirm: (options: ConfirmOptions) => Promise<boolean>
   onMenu: (channel: MenuChannel, callback: () => void) => () => void
-  theme: {
-    get: () => Promise<ThemeState>
-    set: (source: ThemeSource) => Promise<void>
-    onUpdate: (callback: (state: { shouldUseDarkColors: boolean }) => void) => () => void
+  appearance: {
+    get: () => Promise<AppearanceState>
+    setTheme: (source: ThemeSource) => Promise<void>
+    onUpdate: (callback: (state: AppearanceState) => void) => () => void
   }
   settings: {
     get: () => Promise<Settings>
