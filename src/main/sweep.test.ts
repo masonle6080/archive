@@ -174,3 +174,46 @@ describe('when sweep runs', () => {
     logged.mockRestore()
   })
 })
+
+describe('purge files', () => {
+  const DAY_MS = 24 * 60 * 60 * 1000
+
+  it('keeps media while an entry is trashed, and frees them after the purge', () => {
+    let now = new Date(2026, 11, 9, 8, 30)
+    fx.reopen({ clock: () => now })
+    const photo = importImage()
+    const entry = fx.archive.entries.create(entryInput({ body: imageMarkdown(photo) }))
+    fx.archive.entries.trash(entry.id)
+
+    now = new Date(now.getTime() + 30 * DAY_MS)
+    fx.archive.entries.purgeTrash()
+    expect(onDisk(photo)).toBe(true)
+
+    now = new Date(now.getTime() + 1000)
+    fx.archive.entries.purgeTrash()
+    expect(onDisk(photo)).toBe(false)
+  })
+
+  it('a restored entry gets its media back', () => {
+    const photo = importImage()
+    const entry = fx.archive.entries.create(entryInput({ body: imageMarkdown(photo) }))
+    fx.archive.entries.trash(entry.id)
+    fx.archive.media.sweep()
+
+    fx.archive.entries.restore(entry.id)
+
+    expect(onDisk(photo)).toBe(true)
+  })
+
+  it('a duplicate shares the media file, which stays when the original is deleted', () => {
+    const photo = importImage()
+    const entry = fx.archive.entries.create(entryInput({ body: imageMarkdown(photo) }))
+    const copy = fx.archive.entries.duplicate(entry.id)
+
+    fx.archive.entries.deleteEntries([entry.id])
+    expect(onDisk(photo)).toBe(true)
+
+    fx.archive.entries.deleteEntries([copy.id])
+    expect(onDisk(photo)).toBe(false)
+  })
+})

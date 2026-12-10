@@ -48,9 +48,16 @@ interface Api {
     /** Moves an entry to a folder, or out of every folder with null. */
     moveToFolder: (id: number, folderId: number | null) => Promise<void>
     updateBrainstorm: (id: number, text: string) => Promise<void>
-    trash: (id: number) => Promise<void>
-    restore: (id: number) => Promise<void>
-    delete: (id: number) => Promise<void>
+    /** Moves entries to a folder, or out of every folder with null; all or none. */
+    moveEntries: (ids: number[], folderId: number | null) => Promise<void>
+    /** Moves entries to Recently Deleted. */
+    trashEntries: (ids: number[]) => Promise<void>
+    /** Brings entries back from Recently Deleted. */
+    restoreEntries: (ids: number[]) => Promise<void>
+    /** Deletes entries for good (Delete Now). */
+    deleteEntries: (ids: number[]) => Promise<void>
+    /** A copy of an entry: "<title> copy", same body, brainstorm, and folder. */
+    duplicate: (id: number) => Promise<Entry>
     listRevisions: (entryId: number) => Promise<Revision[]>
     getRevision: (entryId: number, revisionId: number) => Promise<RevisionDetail | null>
     revertToRevision: (entryId: number, revisionId: number) => Promise<Entry>

@@ -11,6 +11,7 @@ import type {
   Thought
 } from '../shared/types'
 import { previewLine } from '../shared/preview'
+import { TRASH_KEEP_MS } from '../shared/trash'
 import { createHistory, sqlTime, type Clock } from './history'
 
 /** An entry's content: everything a revision captures. */
@@ -83,12 +84,39 @@ export interface EntryStore {
   updateBrainstorm(id: number, text: string): void
   /** Moves an entry to a folder, or out of every folder with null. No revision. */
   moveToFolder(id: number, folderId: number | null): void
+  /**
+   * Moves entries to a folder (null: no folder) in one transaction: a
+   * missing entry or folder moves none. No revision; the date modified stays.
+   */
+  moveEntries(ids: number[], folderId: number | null): void
   /** Moves an entry to Recently Deleted. Its media stay referenced. */
   trash(id: number): void
+  /**
+   * Moves entries to Recently Deleted in one transaction, dated by the
+   * clock. A missing entry trashes none. An entry already there keeps its
+   * date. Their media stay referenced until the purge.
+   */
+  trashEntries(ids: number[]): void
   /** Brings an entry back from Recently Deleted. */
   restore(id: number): void
+  /** Brings entries back from Recently Deleted, in one transaction. */
+  restoreEntries(ids: number[]): void
   /** Deletes an entry and its revisions for good, then frees its media. */
   delete(id: number): void
+  /** Deletes entries and their revisions for good in one transaction, then frees their media. */
+  deleteEntries(ids: number[]): void
+  /**
+   * Deletes for good every entry trashed more than 30 days ago (an entry
+   * trashed exactly 30 days ago stays), then frees media nothing names any
+   * more. Returns the number deleted.
+   */
+  purgeTrash(): number
+  /**
+   * A new entry with the title ("<title> copy"), body, brainstorm, and folder
+   * of another, dated now. It has no revisions and no journal date. Media
+   * files are shared by name: the sweep keeps a file while any body names it.
+   */
+  duplicate(id: number): Entry
   listRevisions(entryId: number): Revision[]
   getRevision(entryId: number, revisionId: number): RevisionDetail | null
   /**
@@ -277,8 +305,17 @@ export function createEntryStore(
   }
 
   function moveToFolder(id: number, folderId: number | null): void {
-    getExisting(id)
-    db.prepare(`UPDATE entry SET folder_id = ? WHERE id = ?`).run(folderId, id)
+    moveEntries([id], folderId)
+  }
+
+  function moveEntries(ids: number[], folderId: number | null): void {
+    const move = db.prepare(`UPDATE entry SET folder_id = ? WHERE id = ?`)
+    db.transaction(() => {
+      for (const id of ids) {
+        getExisting(id)
+        move.run(folderId, id)
+      }
+    })()
   }
 
   function revertToRevision(entryId: number, revisionId: number): Entry {
@@ -301,21 +338,49 @@ export function createEntryStore(
     db.prepare(`UPDATE entry SET brainstorm = ? WHERE id = ?`).run(text, id)
   }
 
-  function trash(id: number): void {
-    db.prepare(`UPDATE entry SET deleted_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`).run(id)
-  }
-
-  function restore(id: number): void {
-    db.prepare(`UPDATE entry SET deleted_at = NULL WHERE id = ?`).run(id)
-  }
-
-  function deleteEntry(id: number): void {
-    // ON DELETE CASCADE removes the revision rows, so the sweep frees every
-    // file only this entry and its revisions named.
+  function trashEntries(ids: number[]): void {
+    const stamp = sqlTime(clock())
+    const mark = db.prepare(`UPDATE entry SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL`)
     db.transaction(() => {
-      db.prepare(`DELETE FROM entry WHERE id = ?`).run(id)
+      for (const id of ids) {
+        getExisting(id)
+        mark.run(stamp, id)
+      }
     })()
+  }
+
+  function restoreEntries(ids: number[]): void {
+    const unmark = db.prepare(`UPDATE entry SET deleted_at = NULL WHERE id = ?`)
+    db.transaction(() => ids.forEach((id) => unmark.run(id)))()
+  }
+
+  function deleteEntries(ids: number[]): void {
+    // ON DELETE CASCADE removes the revision rows, so the sweep frees every
+    // file only these entries and their revisions named.
+    const remove = db.prepare(`DELETE FROM entry WHERE id = ?`)
+    db.transaction(() => ids.forEach((id) => remove.run(id)))()
     sweepAfterCommit()
+  }
+
+  function purgeTrash(): number {
+    const cutoff = sqlTime(new Date(clock().getTime() - TRASH_KEEP_MS))
+    const removed = db
+      .prepare(`DELETE FROM entry WHERE deleted_at IS NOT NULL AND deleted_at < ?`)
+      .run(cutoff).changes
+    if (removed > 0) sweepAfterCommit()
+    return removed
+  }
+
+  function duplicate(id: number): Entry {
+    const source = getExisting(id)
+    const stamp = sqlTime(clock())
+    const result = db
+      .prepare(
+        `INSERT INTO entry (folder_id, title, body, brainstorm, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(source.folderId, `${source.title || 'Untitled'} copy`, source.body, source.brainstorm, stamp, stamp)
+    return getExisting(Number(result.lastInsertRowid))
   }
 
   function listRevisions(entryId: number): Revision[] {
@@ -475,10 +540,16 @@ export function createEntryStore(
     pruneSnapshots,
     updateBrainstorm,
     moveToFolder,
-    trash,
-    restore,
+    moveEntries,
+    trash: (id) => trashEntries([id]),
+    trashEntries,
+    restore: (id) => restoreEntries([id]),
+    restoreEntries,
     // `delete` is a reserved word, so the function cannot share its name.
-    delete: deleteEntry,
+    delete: (id) => deleteEntries([id]),
+    deleteEntries,
+    purgeTrash,
+    duplicate,
     listRevisions,
     getRevision,
     revertToRevision,

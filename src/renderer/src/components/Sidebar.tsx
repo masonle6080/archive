@@ -10,9 +10,17 @@ import {
   SidebarLeftIcon,
   TrashIcon
 } from '@renderer/components/icons'
+import { ENTRY_DRAG_TYPE, draggedEntryIds } from '@renderer/lib/drag'
 
 // Folder drags carry this type, so other drags (entries, files) are ignored.
 const FOLDER_DRAG_TYPE = 'application/x-archive-folder'
+
+/** Where entries can be dropped: a folder (move) or Recently Deleted (trash). */
+export type EntryDropTarget = { kind: 'folder'; id: number } | { kind: 'trash' }
+
+function isEntryDrag(e: React.DragEvent): boolean {
+  return e.dataTransfer.types.includes(ENTRY_DRAG_TYPE)
+}
 
 interface DropTarget {
   id: number
@@ -36,6 +44,7 @@ function SidebarRow({
   label,
   count,
   selected,
+  dropHighlight = false,
   onSelect,
   onContextMenu,
   children
@@ -44,6 +53,8 @@ function SidebarRow({
   label: string
   count?: number
   selected: boolean
+  /** Entries are dragged over this row, and a drop here would take them. */
+  dropHighlight?: boolean
   onSelect: () => void
   onContextMenu?: (e: React.MouseEvent) => void
   children?: React.ReactNode
@@ -56,13 +67,17 @@ function SidebarRow({
       aria-current={selected ? 'page' : undefined}
       className={[
         'flex h-7 w-full items-center gap-[7px] rounded-sm px-2 text-left',
-        selected ? 'bg-fill-1' : ''
+        dropHighlight ? 'bg-accent text-white' : selected ? 'bg-fill-1' : ''
       ].join(' ')}
     >
-      <span className="flex w-4 shrink-0 justify-center text-accent">{icon}</span>
+      <span className={['flex w-4 shrink-0 justify-center', dropHighlight ? 'text-white' : 'text-accent'].join(' ')}>
+        {icon}
+      </span>
       {children ?? <span className="min-w-0 flex-1 truncate">{label}</span>}
       {count !== undefined && count > 0 && (
-        <span className="shrink-0 pl-1 text-[12px] tabular-nums text-label-2">{count}</span>
+        <span className={['shrink-0 pl-1 text-[12px] tabular-nums', dropHighlight ? 'text-white/80' : 'text-label-2'].join(' ')}>
+          {count}
+        </span>
       )}
     </button>
   )
@@ -117,7 +132,8 @@ export function Sidebar({
   selection,
   onSelect,
   onFoldersChanged,
-  onToggleSidebar
+  onToggleSidebar,
+  onDropEntries
 }: {
   folders: Folder[]
   thoughtCount: number
@@ -125,18 +141,51 @@ export function Sidebar({
   onSelect: (selection: SidebarSelection) => void
   onFoldersChanged: () => void
   onToggleSidebar: () => void
+  /** Entries dragged from the list were dropped on a folder or Recently Deleted. */
+  onDropEntries: (ids: number[], target: EntryDropTarget) => void
 }): JSX.Element {
   const [order, setOrder] = useState<Folder[]>(folders)
   const [draggedId, setDraggedId] = useState<number | null>(null)
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
   const [renamingId, setRenamingId] = useState<number | null>(null)
   const [adding, setAdding] = useState(false)
+  const [entryDrop, setEntryDrop] = useState<EntryDropTarget | null>(null)
 
   useEffect(() => setOrder(folders), [folders])
 
   const is = (s: SidebarSelection): boolean => sameSelection(selection, s)
 
+  // Entry drags: a folder row or Recently Deleted highlights while entries
+  // are over it, and takes them on drop. All Entries, Today, and Thoughts
+  // take no entries.
+  function entryDragOver(e: React.DragEvent, target: EntryDropTarget): boolean {
+    if (!isEntryDrag(e)) return false
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    setEntryDrop(target)
+    return true
+  }
+
+  function entryDragLeave(e: React.DragEvent): void {
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) setEntryDrop(null)
+  }
+
+  function dropEntries(e: React.DragEvent, target: EntryDropTarget): boolean {
+    if (!isEntryDrag(e)) return false
+    e.preventDefault()
+    setEntryDrop(null)
+    const ids = draggedEntryIds(e.dataTransfer.getData(ENTRY_DRAG_TYPE))
+    if (ids.length > 0) onDropEntries(ids, target)
+    return true
+  }
+
+  const isEntryDrop = (target: EntryDropTarget): boolean =>
+    entryDrop !== null &&
+    entryDrop.kind === target.kind &&
+    (target.kind !== 'folder' || (entryDrop.kind === 'folder' && entryDrop.id === target.id))
+
   function handleDragOver(e: React.DragEvent, folder: Folder): void {
+    if (entryDragOver(e, { kind: 'folder', id: folder.id })) return
     if (!e.dataTransfer.types.includes(FOLDER_DRAG_TYPE) || draggedId === null) return
     e.preventDefault()
     e.dataTransfer.dropEffect = 'move'
@@ -146,7 +195,8 @@ export function Sidebar({
     setDropTarget(reorder(order, draggedId, target) ? target : null)
   }
 
-  function handleDrop(e: React.DragEvent): void {
+  function handleDrop(e: React.DragEvent, folder: Folder): void {
+    if (dropEntries(e, { kind: 'folder', id: folder.id })) return
     e.preventDefault()
     const next = draggedId !== null && dropTarget ? reorder(order, draggedId, dropTarget) : null
     setDraggedId(null)
@@ -259,7 +309,8 @@ export function Sidebar({
                 setDropTarget(null)
               }}
               onDragOver={(e) => handleDragOver(e, folder)}
-              onDrop={handleDrop}
+              onDragLeave={entryDragLeave}
+              onDrop={(e) => handleDrop(e, folder)}
               className="relative"
             >
               {dropTarget?.id === folder.id && (
@@ -282,6 +333,7 @@ export function Sidebar({
                   label={folder.name}
                   count={folder.count}
                   selected={is({ kind: 'folder', id: folder.id })}
+                  dropHighlight={isEntryDrop({ kind: 'folder', id: folder.id })}
                   onSelect={() => onSelect({ kind: 'folder', id: folder.id })}
                   onContextMenu={(e) => void showFolderMenu(e, folder)}
                 />
@@ -297,11 +349,17 @@ export function Sidebar({
           )}
         </div>
 
-        <div className="mt-auto pt-3.5">
+        <div
+          className="mt-auto pt-3.5"
+          onDragOver={(e) => selection.kind !== 'trash' && entryDragOver(e, { kind: 'trash' })}
+          onDragLeave={entryDragLeave}
+          onDrop={(e) => selection.kind !== 'trash' && dropEntries(e, { kind: 'trash' })}
+        >
           <SidebarRow
             icon={<TrashIcon />}
             label="Recently Deleted"
             selected={is({ kind: 'trash' })}
+            dropHighlight={isEntryDrop({ kind: 'trash' })}
             onSelect={() => onSelect({ kind: 'trash' })}
           />
         </div>

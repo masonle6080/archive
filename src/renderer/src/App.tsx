@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { EntrySort, Folder, Thought } from '../../shared/types'
-import { Sidebar } from '@renderer/components/Sidebar'
+import type { EntrySort, Folder, PopupMenuItem, Thought } from '../../shared/types'
+import { daysUntilPurge, purgeLabel, TRASH_DAYS } from '../../shared/trash'
+import { Sidebar, type EntryDropTarget } from '@renderer/components/Sidebar'
 import { EntryList, entryItems, type ListItem } from '@renderer/components/EntryList'
 import { EditorPane } from '@renderer/components/EditorPane'
 import { Inspector } from '@renderer/components/Inspector'
@@ -9,6 +10,8 @@ import { flushAll } from '@renderer/lib/flush'
 import { SidebarLeftIcon } from '@renderer/components/icons'
 import { followAppearance } from '@renderer/lib/appearance'
 import { folderForNewEntry, launchPlan, type SidebarSelection } from '@renderer/lib/selection'
+import { parseDbDate } from '@renderer/lib/date'
+import { EMPTY_SELECTION, reconcile, selectOne, type ListSelection } from '@renderer/lib/multi-select'
 
 const SORT_KEY = 'archive.listSort'
 const SIDEBAR_KEY = 'archive.sidebarHidden'
@@ -40,6 +43,34 @@ function thoughtItems(thoughts: Thought[]): ListItem[] {
   })
 }
 
+// Recently Deleted's note and actions, above its rows. The buttons act on
+// the selected rows, as the context menu does.
+function TrashBanner({
+  count,
+  onRestore,
+  onDeleteNow
+}: {
+  count: number
+  onRestore: () => void
+  onDeleteNow: () => void
+}): JSX.Element {
+  return (
+    <div className="mx-2 mb-1.5 rounded-md bg-fill-4 px-2.5 py-2" role="region" aria-label="Recently Deleted actions">
+      <p className="text-[12px] leading-4 text-label-2">
+        Entries are deleted for good {TRASH_DAYS} days after you delete them.
+      </p>
+      <div className="mt-2 flex justify-end gap-2">
+        <button type="button" className="push-button" disabled={count === 0} onClick={onRestore}>
+          Restore
+        </button>
+        <button type="button" className="push-button" disabled={count === 0} onClick={onDeleteNow}>
+          Delete Now
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function App(): JSX.Element {
   const [folders, setFolders] = useState<Folder[]>([])
   const [thoughtCount, setThoughtCount] = useState(0)
@@ -50,7 +81,12 @@ function App(): JSX.Element {
   const [launched, setLaunched] = useState(false)
   const [sort, setSort] = useState<EntrySort>(storedSort)
   const [items, setItems] = useState<ListItem[] | null>(null)
-  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const itemsRef = useRef(items)
+  itemsRef.current = items
+  // The selected rows. With several, the editor shows the primary one (the
+  // last clicked); Move To and Delete act on all of them.
+  const [listSel, setListSel] = useState<ListSelection>(EMPTY_SELECTION)
+  const selectedId = listSel.primary
   const [refreshToken, setRefreshToken] = useState(0)
   const [sidebarHidden, setSidebarHidden] = useState(() => localStorage.getItem(SIDEBAR_KEY) === '1')
   const [focusMode, setFocusMode] = useState(false)
@@ -88,7 +124,7 @@ function App(): JSX.Element {
     // Today does not blank it.
     if (selectionRef.current.kind !== 'today') setItems(null)
     setSelection({ kind: 'today' })
-    setSelectedId(entry.id)
+    setListSel(selectOne(entry.id))
     refresh()
   }, [refresh])
   useEffect(() => window.api.onMenu('menu:today', () => void openToday()), [openToday])
@@ -112,7 +148,7 @@ function App(): JSX.Element {
         await openToday()
       } else {
         setSelection(plan.selection)
-        setSelectedId(plan.entryId)
+        setListSel(plan.entryId === null ? EMPTY_SELECTION : selectOne(plan.entryId))
       }
     }
     launch()
@@ -159,8 +195,14 @@ function App(): JSX.Element {
       switch (selection.kind) {
         case 'thoughts':
           return thoughtItems(await window.api.thoughts.list())
-        case 'trash':
-          return entryItems(await window.api.entries.listTrashed(), 'deletedAt')
+        case 'trash': {
+          // Each row shows the days left before the purge deletes it.
+          const now = new Date()
+          return entryItems(await window.api.entries.listTrashed(), 'deletedAt').map((item) => ({
+            ...item,
+            badge: purgeLabel(daysUntilPurge(parseDbDate(item.date), now))
+          }))
+        }
         case 'today': {
           const entries = await window.api.entries.listJournal(sort)
           return entryItems(entries, sort === 'created' ? 'createdAt' : 'updatedAt')
@@ -175,9 +217,11 @@ function App(): JSX.Element {
     }
     load().then((next) => {
       if (!current) return
+      const before = itemsRef.current?.map((i) => i.id) ?? []
       setItems(next)
-      // Keep the open entry when it is in the new list; otherwise open the first.
-      setSelectedId((id) => (next.some((i) => i.id === id) ? id : next[0]?.id ?? null))
+      // Keep the selected rows that are still listed. When the open entry
+      // left (deleted, moved, restored), open its neighbor; see reconcile.
+      setListSel((sel) => reconcile(sel, before, next.map((i) => i.id)))
     })
     return () => {
       current = false
@@ -213,24 +257,115 @@ function App(): JSX.Element {
     if (selection.kind === 'thoughts' || selection.kind === 'trash' || selection.kind === 'today') {
       setSelection({ kind: 'all' })
     }
-    setSelectedId(entry.id)
+    setListSel(selectOne(entry.id))
     refresh()
   }, [selection, refresh])
 
   useEffect(() => window.api.onMenu('menu:new-entry', () => void newEntry()), [newEntry])
 
+  // The selected ids in list order.
+  function selectedInOrder(sel: ListSelection = listSel): number[] {
+    const ids = new Set(sel.ids)
+    return (items ?? []).filter((i) => ids.has(i.id)).map((i) => i.id)
+  }
+
+  // Entry actions. Each acts on the given ids; the list then reloads, and
+  // the selection moves to a neighbor when the open entry leaves the list.
+
+  // Delete: to Recently Deleted, with no confirmation. Pending edits are
+  // saved first.
+  async function trashEntries(ids: number[]): Promise<void> {
+    if (ids.length === 0) return
+    await flushAll()
+    await window.api.entries.trashEntries(ids)
+    refresh()
+  }
+
+  async function restoreEntries(ids: number[]): Promise<void> {
+    if (ids.length === 0) return
+    await window.api.entries.restoreEntries(ids)
+    refresh()
+  }
+
+  // Delete Now: for good, after one native confirmation sheet for them all.
+  async function deleteNow(ids: number[]): Promise<void> {
+    if (ids.length === 0) return
+    const confirmed = await window.api.confirm({
+      message: ids.length === 1 ? 'Delete this entry now?' : `Delete ${ids.length} entries now?`,
+      detail: 'You can’t undo this action.',
+      confirmLabel: 'Delete'
+    })
+    if (!confirmed) return
+    await window.api.entries.deleteEntries(ids)
+    refresh()
+  }
+
+  async function moveEntries(ids: number[], folderId: number | null): Promise<void> {
+    if (ids.length === 0) return
+    await window.api.entries.moveEntries(ids, folderId)
+    refresh()
+  }
+
+  async function duplicateEntry(id: number): Promise<void> {
+    await flushAll()
+    const copy = await window.api.entries.duplicate(id)
+    setListSel(selectOne(copy.id))
+    refresh()
+  }
+
+  function dropEntries(ids: number[], target: EntryDropTarget): void {
+    if (target.kind === 'trash') void trashEntries(ids)
+    else void moveEntries(ids, target.id)
+  }
+
+  // Delete or Cmd+Delete in the focused list: Delete in the entry lists,
+  // Delete Now (with the sheet) in Recently Deleted.
+  function deleteKey(): void {
+    const ids = selectedInOrder()
+    if (selection.kind === 'trash') void deleteNow(ids)
+    else if (selection.kind !== 'thoughts') void trashEntries(ids)
+  }
+
+  // The native context menu acts on the selection when the row is part of
+  // it, and otherwise on the row alone (which becomes the selection).
   async function showEntryMenu(item: ListItem, e: React.MouseEvent): Promise<void> {
     e.preventDefault()
-    setSelectedId(item.id)
     if (selection.kind === 'thoughts') return
+    const inSelection = listSel.ids.includes(item.id)
+    const ids = inSelection ? selectedInOrder() : [item.id]
+    if (!inSelection) setListSel(selectOne(item.id))
+
     if (selection.kind === 'trash') {
-      const choice = await window.api.popupMenu([{ id: 'restore', label: 'Restore' }])
-      if (choice === 'restore') await window.api.entries.restore(item.id)
-    } else {
-      const choice = await window.api.popupMenu([{ id: 'delete', label: 'Delete' }])
-      if (choice === 'delete') await window.api.entries.trash(item.id)
+      const choice = await window.api.popupMenu([
+        { id: 'restore', label: 'Restore' },
+        { type: 'separator' },
+        { id: 'delete-now', label: 'Delete Now' }
+      ])
+      if (choice === 'restore') await restoreEntries(ids)
+      else if (choice === 'delete-now') await deleteNow(ids)
+      return
     }
-    refresh()
+
+    const targets = (items ?? []).filter((i) => ids.includes(i.id))
+    const allIn = (folderId: number | null): boolean =>
+      targets.every((t) => (t.folderId ?? null) === folderId)
+    const moveItems: PopupMenuItem[] = [
+      { id: 'move:none', label: 'No Folder', checked: allIn(null) },
+      ...(folders.length > 0 ? [{ type: 'separator' as const }] : []),
+      ...folders.map((f) => ({ id: `move:${f.id}`, label: f.name, checked: allIn(f.id) }))
+    ]
+    const choice = await window.api.popupMenu([
+      { type: 'submenu', label: 'Move To', items: moveItems },
+      { id: 'duplicate', label: 'Duplicate', enabled: ids.length === 1 },
+      { id: 'checkpoint', label: 'Create Checkpoint…', enabled: ids.length === 1 },
+      { type: 'separator' },
+      { id: 'delete', label: 'Delete' }
+    ])
+    if (choice === 'move:none') await moveEntries(ids, null)
+    else if (choice?.startsWith('move:')) await moveEntries(ids, Number(choice.slice(5)))
+    else if (choice === 'duplicate') await duplicateEntry(item.id)
+    else if (choice === 'checkpoint') setCheckpointOpen(true)
+    else if (choice === 'delete') await trashEntries(ids)
   }
 
   const isEntryList = selection.kind !== 'thoughts'
@@ -272,6 +407,7 @@ function App(): JSX.Element {
           onSelect={selectSidebar}
           onFoldersChanged={refresh}
           onToggleSidebar={toggleSidebar}
+          onDropEntries={dropEntries}
         />
       )}
       {!focusMode && (
@@ -282,8 +418,21 @@ function App(): JSX.Element {
           sort={canSort ? sort : undefined}
           onSortChange={changeSort}
           onNewEntry={selection.kind === 'trash' || selection.kind === 'thoughts' ? undefined : () => void newEntry()}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
+          selection={listSel}
+          onSelectionChange={setListSel}
+          onDeleteKey={deleteKey}
+          draggableRows={selection.kind !== 'thoughts' && selection.kind !== 'trash'}
+          banner={
+            selection.kind === 'trash' &&
+            items !== null &&
+            items.length > 0 && (
+              <TrashBanner
+                count={listSel.ids.length}
+                onRestore={() => void restoreEntries(selectedInOrder())}
+                onDeleteNow={() => void deleteNow(selectedInOrder())}
+              />
+            )
+          }
           onItemContextMenu={(item, e) => void showEntryMenu(item, e)}
           emptyText={
             selection.kind === 'thoughts'

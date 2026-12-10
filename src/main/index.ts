@@ -372,17 +372,23 @@ app.whenReady().then(async () => {
     return
   }
 
-  // History upkeep at launch: end any editing session a crash left open,
-  // then thin old snapshots. While the app runs, end idle sessions each
-  // minute, and prune again once a day.
+  // Upkeep at launch: end any editing session a crash left open, thin old
+  // snapshots, and purge entries 30 days in Recently Deleted (the purge then
+  // sweeps their media). While the app runs, end idle sessions each minute,
+  // and prune and purge again once a day.
+  const dailyUpkeep = (): void => {
+    archive.entries.pruneSnapshots()
+    const purged = archive.entries.purgeTrash()
+    if (purged > 0) console.log(`[trash] purged ${purged} entries deleted more than 30 days ago`)
+  }
   archive.entries.endAllSessions()
-  archive.entries.pruneSnapshots()
-  let lastPrune = Date.now()
+  dailyUpkeep()
+  let lastDaily = Date.now()
   const upkeep = setInterval(() => {
     archive.entries.endIdleSessions()
-    if (Date.now() - lastPrune >= 24 * 60 * 60 * 1000) {
-      lastPrune = Date.now()
-      archive.entries.pruneSnapshots()
+    if (Date.now() - lastDaily >= 24 * 60 * 60 * 1000) {
+      lastDaily = Date.now()
+      dailyUpkeep()
     }
   }, 60 * 1000)
 
@@ -431,9 +437,15 @@ app.whenReady().then(async () => {
   ipcMain.handle('entries:updateBrainstorm', (_event, id: number, text: string) =>
     archive.entries.updateBrainstorm(id, text)
   )
-  ipcMain.handle('entries:trash', (_event, id: number) => archive.entries.trash(id))
-  ipcMain.handle('entries:restore', (_event, id: number) => archive.entries.restore(id))
-  ipcMain.handle('entries:delete', (_event, id: number) => archive.entries.delete(id))
+  ipcMain.handle('entries:moveEntries', (_event, ids: number[], folderId: number | null) =>
+    archive.entries.moveEntries(ids, folderId)
+  )
+  ipcMain.handle('entries:trashEntries', (_event, ids: number[]) => archive.entries.trashEntries(ids))
+  ipcMain.handle('entries:restoreEntries', (_event, ids: number[]) =>
+    archive.entries.restoreEntries(ids)
+  )
+  ipcMain.handle('entries:deleteEntries', (_event, ids: number[]) => archive.entries.deleteEntries(ids))
+  ipcMain.handle('entries:duplicate', (_event, id: number) => archive.entries.duplicate(id))
   ipcMain.handle('entries:listRevisions', (_event, entryId: number) =>
     archive.entries.listRevisions(entryId)
   )
@@ -485,19 +497,21 @@ app.whenReady().then(async () => {
   // null when the menu closes with no choice.
   ipcMain.handle('menu:popup', (event, items: PopupMenuItem[]) => {
     return new Promise<string | null>((resolve) => {
-      const menu = Menu.buildFromTemplate(
-        items.map((item): Electron.MenuItemConstructorOptions =>
-          item.type === 'separator'
-            ? { type: 'separator' }
-            : {
-                label: item.label,
-                type: item.checked === undefined ? 'normal' : 'checkbox',
-                checked: item.checked,
-                enabled: item.enabled ?? true,
-                click: () => resolve(item.id)
-              }
-        )
-      )
+      const build = (list: PopupMenuItem[]): Electron.MenuItemConstructorOptions[] =>
+        list.map((item): Electron.MenuItemConstructorOptions => {
+          if (item.type === 'separator') return { type: 'separator' }
+          if (item.type === 'submenu') {
+            return { label: item.label, enabled: item.enabled ?? true, submenu: build(item.items) }
+          }
+          return {
+            label: item.label,
+            type: item.checked === undefined ? 'normal' : 'checkbox',
+            checked: item.checked,
+            enabled: item.enabled ?? true,
+            click: () => resolve(item.id)
+          }
+        })
+      const menu = Menu.buildFromTemplate(build(items))
       menu.popup({
         window: BrowserWindow.fromWebContents(event.sender) ?? undefined,
         // On macOS the close callback can run before the click handler, so

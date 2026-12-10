@@ -58,9 +58,18 @@ const api = {
       ipcRenderer.invoke('entries:moveToFolder', id, folderId),
     updateBrainstorm: (id: number, text: string): Promise<void> =>
       ipcRenderer.invoke('entries:updateBrainstorm', id, text),
-    trash: (id: number): Promise<void> => ipcRenderer.invoke('entries:trash', id),
-    restore: (id: number): Promise<void> => ipcRenderer.invoke('entries:restore', id),
-    delete: (id: number): Promise<void> => ipcRenderer.invoke('entries:delete', id),
+    /** Moves entries to a folder, or out of every folder with null; all or none. */
+    moveEntries: (ids: number[], folderId: number | null): Promise<void> =>
+      ipcRenderer.invoke('entries:moveEntries', ids, folderId),
+    /** Moves entries to Recently Deleted. */
+    trashEntries: (ids: number[]): Promise<void> => ipcRenderer.invoke('entries:trashEntries', ids),
+    /** Brings entries back from Recently Deleted. */
+    restoreEntries: (ids: number[]): Promise<void> =>
+      ipcRenderer.invoke('entries:restoreEntries', ids),
+    /** Deletes entries for good (Delete Now). */
+    deleteEntries: (ids: number[]): Promise<void> => ipcRenderer.invoke('entries:deleteEntries', ids),
+    /** A copy of an entry: "<title> copy", same body, brainstorm, and folder. */
+    duplicate: (id: number): Promise<Entry> => ipcRenderer.invoke('entries:duplicate', id),
     listRevisions: (entryId: number): Promise<Revision[]> =>
       ipcRenderer.invoke('entries:listRevisions', entryId),
     getRevision: (entryId: number, revisionId: number): Promise<RevisionDetail | null> =>

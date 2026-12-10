@@ -3,6 +3,15 @@ import type { EntrySort, EntrySummary } from '../../../shared/types'
 import { formatListDate, groupByDate, parseDbDate, type DateGroup } from '@renderer/lib/date'
 import { ComposeIcon, SortIcon } from '@renderer/components/icons'
 import { useWindowFocused } from '@renderer/lib/use-window-focused'
+import { ENTRY_DRAG_TYPE } from '@renderer/lib/drag'
+import {
+  extendBy,
+  moveBy,
+  selectOne,
+  selectRange,
+  toggle,
+  type ListSelection
+} from '@renderer/lib/multi-select'
 
 const SORT_LABELS: Record<EntrySort, string> = {
   modified: 'Date Modified',
@@ -17,6 +26,10 @@ export interface ListItem {
   /** The date that groups and labels the row, a database timestamp. */
   date: string
   preview: string
+  /** The entry's folder; absent for a thought. */
+  folderId?: number | null
+  /** A short note at the end of the title line, e.g. the days before a purge. */
+  badge?: string
 }
 
 /** Entry summaries as list rows, dated by the field the list sorts or groups by. */
@@ -25,7 +38,8 @@ export function entryItems(entries: EntrySummary[], dateField: 'updatedAt' | 'cr
     id: e.id,
     title: e.title,
     date: e[dateField] ?? e.updatedAt,
-    preview: e.preview
+    preview: e.preview,
+    folderId: e.folderId
   }))
 }
 
@@ -34,7 +48,10 @@ function Row({
   selected,
   active,
   separator,
-  onSelect,
+  draggable,
+  onMouseDown,
+  onClick,
+  onDragStart,
   onContextMenu
 }: {
   item: ListItem
@@ -43,7 +60,10 @@ function Row({
   active: boolean
   /** The hairline above the row; hidden next to a selected row. */
   separator: 'none' | 'shown' | 'hidden'
-  onSelect: () => void
+  draggable: boolean
+  onMouseDown: (e: React.MouseEvent) => void
+  onClick: (e: React.MouseEvent) => void
+  onDragStart: (e: React.DragEvent) => void
   onContextMenu?: (e: React.MouseEvent) => void
 }): JSX.Element {
   const accent = selected && active
@@ -59,15 +79,30 @@ function Row({
         id={`entry-row-${item.id}`}
         role="option"
         aria-selected={selected}
-        onMouseDown={onSelect}
+        draggable={draggable}
+        onMouseDown={onMouseDown}
+        onClick={onClick}
+        onDragStart={onDragStart}
         onContextMenu={onContextMenu}
         className={[
           'mx-2 rounded-sm px-2.5 py-[7px]',
           accent ? 'bg-accent text-white' : selected ? 'bg-selection-inactive' : ''
         ].join(' ')}
       >
-        <div className={['truncate font-semibold', item.title ? '' : accent ? 'text-white/70' : 'text-label-2'].join(' ')}>
-          {item.title || 'Untitled'}
+        <div className="flex items-baseline gap-2">
+          <div
+            className={[
+              'min-w-0 flex-1 truncate font-semibold',
+              item.title ? '' : accent ? 'text-white/70' : 'text-label-2'
+            ].join(' ')}
+          >
+            {item.title || 'Untitled'}
+          </div>
+          {item.badge && (
+            <span className={['shrink-0 text-[12px] tabular-nums', accent ? 'text-white/75' : 'text-label-2'].join(' ')}>
+              {item.badge}
+            </span>
+          )}
         </div>
         <div className="mt-px flex gap-1.5 text-[12px]">
           <span className={['shrink-0', accent ? 'text-white' : 'text-label'].join(' ')}>
@@ -89,8 +124,11 @@ export function EntryList({
   sort,
   onSortChange,
   onNewEntry,
-  selectedId,
-  onSelect,
+  selection,
+  onSelectionChange,
+  onDeleteKey,
+  draggableRows,
+  banner,
   onItemContextMenu,
   emptyText,
   insetForTrafficLights,
@@ -105,8 +143,15 @@ export function EntryList({
   onSortChange?: (sort: EntrySort) => void
   /** Shows the New Entry button when given. */
   onNewEntry?: () => void
-  selectedId: number | null
-  onSelect: (id: number) => void
+  /** The selected rows; the primary one is open in the editor. */
+  selection: ListSelection
+  onSelectionChange: (selection: ListSelection) => void
+  /** Delete or Cmd+Delete with the list focused. */
+  onDeleteKey?: () => void
+  /** Rows can be dragged onto a sidebar folder. */
+  draggableRows: boolean
+  /** A bar above the rows, e.g. Recently Deleted's actions. */
+  banner?: React.ReactNode
   onItemContextMenu?: (item: ListItem, e: React.MouseEvent) => void
   emptyText: string
   /** The sidebar is hidden, so the toolbar starts after the traffic lights. */
@@ -118,6 +163,13 @@ export function EntryList({
   const [scrolled, setScrolled] = useState(false)
   const windowFocused = useWindowFocused()
   const active = listFocused && windowFocused
+  const selectedId = selection.primary
+  const selectedSet = new Set(selection.ids)
+  const order = items ? items.map((i) => i.id) : []
+  // A plain mouse-down on a row of a multiple selection keeps the selection,
+  // so the rows can be dragged together; the click (no drag) then selects
+  // the one row.
+  const collapseOnClick = useRef<number | null>(null)
 
   const groups: DateGroup<ListItem>[] = !items
     ? []
@@ -133,14 +185,43 @@ export function EntryList({
 
   function handleKeyDown(e: React.KeyboardEvent): void {
     if (!items || items.length === 0) return
+    if ((e.key === 'Backspace' || e.key === 'Delete') && !e.altKey && !e.ctrlKey && !e.shiftKey) {
+      e.preventDefault()
+      if (selection.ids.length > 0) onDeleteKey?.()
+      return
+    }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
     e.preventDefault()
-    const index = items.findIndex((i) => i.id === selectedId)
-    const next =
-      e.key === 'ArrowDown'
-        ? Math.min(items.length - 1, index + 1)
-        : Math.max(0, index === -1 ? 0 : index - 1)
-    onSelect(items[next].id)
+    const delta = e.key === 'ArrowDown' ? 1 : -1
+    onSelectionChange(e.shiftKey ? extendBy(selection, delta, order) : moveBy(selection, delta, order))
+  }
+
+  function handleRowMouseDown(item: ListItem, e: React.MouseEvent): void {
+    collapseOnClick.current = null
+    // The right button and Ctrl-click open the context menu, which chooses
+    // the rows it acts on.
+    if (e.button !== 0 || e.ctrlKey) return
+    listRef.current?.focus()
+    if (e.metaKey) onSelectionChange(toggle(selection, item.id))
+    else if (e.shiftKey) {
+      // Stop the browser from selecting text across the rows.
+      e.preventDefault()
+      onSelectionChange(selectRange(selection, item.id, order))
+    } else if (selectedSet.has(item.id) && selection.ids.length > 1) collapseOnClick.current = item.id
+    else onSelectionChange(selectOne(item.id))
+  }
+
+  function handleRowClick(item: ListItem): void {
+    if (collapseOnClick.current === item.id) onSelectionChange(selectOne(item.id))
+    collapseOnClick.current = null
+  }
+
+  function handleRowDragStart(item: ListItem, e: React.DragEvent): void {
+    collapseOnClick.current = null
+    const ids = selectedSet.has(item.id) ? order.filter((id) => selectedSet.has(id)) : [item.id]
+    if (!selectedSet.has(item.id)) onSelectionChange(selectOne(item.id))
+    e.dataTransfer.setData(ENTRY_DRAG_TYPE, JSON.stringify(ids))
+    e.dataTransfer.effectAllowed = 'move'
   }
 
   async function showSortMenu(): Promise<void> {
@@ -205,6 +286,7 @@ export function EntryList({
         role="listbox"
         tabIndex={0}
         aria-label={title}
+        aria-multiselectable
         aria-activedescendant={selectedId !== null ? `entry-row-${selectedId}` : undefined}
         onFocus={() => setListFocused(true)}
         onBlur={() => setListFocused(false)}
@@ -212,6 +294,7 @@ export function EntryList({
         onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}
         className="min-h-0 flex-1 overflow-y-auto pb-2"
       >
+        {banner}
         {items && items.length === 0 && (
           <p className="mt-24 text-center text-[13px] text-label-3">{emptyText}</p>
         )}
@@ -223,8 +306,8 @@ export function EntryList({
               </h2>
             )}
             {group.items.map((item, i) => {
-              const selected = item.id === selectedId
-              const previousSelected = i > 0 && group.items[i - 1].id === selectedId
+              const selected = selectedSet.has(item.id)
+              const previousSelected = i > 0 && selectedSet.has(group.items[i - 1].id)
               return (
                 <Row
                   key={item.id}
@@ -232,10 +315,10 @@ export function EntryList({
                   selected={selected}
                   active={active}
                   separator={i === 0 ? 'none' : selected || previousSelected ? 'hidden' : 'shown'}
-                  onSelect={() => {
-                    listRef.current?.focus()
-                    onSelect(item.id)
-                  }}
+                  draggable={draggableRows}
+                  onMouseDown={(e) => handleRowMouseDown(item, e)}
+                  onClick={() => handleRowClick(item)}
+                  onDragStart={(e) => handleRowDragStart(item, e)}
                   onContextMenu={onItemContextMenu && ((e) => onItemContextMenu(item, e))}
                 />
               )

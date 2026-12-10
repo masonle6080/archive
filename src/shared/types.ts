@@ -82,6 +82,7 @@ export interface AppearanceState {
 export type PopupMenuItem =
   | { type: 'separator' }
   | { type?: 'normal'; id: string; label: string; checked?: boolean; enabled?: boolean }
+  | { type: 'submenu'; label: string; items: PopupMenuItem[]; enabled?: boolean }
 
 /** A native confirmation sheet. */
 export interface ConfirmOptions {
