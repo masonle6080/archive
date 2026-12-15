@@ -18,7 +18,7 @@ import type { Entry, Revision } from '../shared/types'
 //   and restoring the newest one undoes the last session. The end state needs
 //   no snapshot: it is the entry itself, or the next session's start.
 // - An empty entry (no title, no body) is never snapshotted: there is
-//   nothing to go back to.
+//   nothing to go back to. Nor is an empty Now page: its title is fixed.
 //
 // The session lives in the edit_session table, not in memory, so a crash
 // loses no history: the next launch ends it.
@@ -105,7 +105,7 @@ export function createHistory(
     db.prepare(`DELETE FROM edit_session WHERE entry_id = ?`).run(session.entry_id)
     const current = getEntry(session.entry_id)
     if (!current || sameText(current, session)) return
-    if (!session.title && !session.body) return
+    if (!session.body && (!session.title || current.kind === 'now')) return
     insertRevision(
       session.entry_id,
       'auto',

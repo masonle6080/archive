@@ -202,7 +202,8 @@ const menuState = {
   sidebarHidden: false,
   inspectorOpen: false,
   focusMode: false,
-  editorFocused: false
+  editorFocused: false,
+  canResetNow: false
 }
 
 // Focus mode fills the screen: entering it enters full screen, and leaving
@@ -396,9 +397,7 @@ app.whenReady().then(async () => {
     archive = openArchive({
       db: join(userDataDir, 'blog.db'),
       mediaDir: join(userDataDir, 'media'),
-      ffmpegPath: findFfmpeg(),
-      // Today's titles follow the system's region format, not the UI language.
-      locale: app.getSystemLocale()
+      ffmpegPath: findFfmpeg()
     })
   } catch (error) {
     // A failed migration rolls back and leaves the database as it was. Do
@@ -458,10 +457,8 @@ app.whenReady().then(async () => {
   )
   ipcMain.handle('entries:listTrashed', () => archive.entries.listTrashed())
   ipcMain.handle('entries:get', (_event, id: number) => archive.entries.get(id))
-  ipcMain.handle('entries:listJournal', (_event, sort?: EntrySort) =>
-    archive.entries.listJournal(sort)
-  )
-  ipcMain.handle('entries:openToday', () => archive.entries.openToday())
+  ipcMain.handle('entries:openNow', () => archive.entries.openNow())
+  ipcMain.handle('entries:resetNow', (_event, name: string) => archive.entries.resetNow(name))
   ipcMain.handle('entries:create', (_event, input: EntryInput) => archive.entries.create(input))
   ipcMain.handle('entries:updateContent', (_event, id: number, content: EntryContent) =>
     archive.entries.updateContent(id, content)
@@ -568,6 +565,7 @@ app.whenReady().then(async () => {
   })
   ipcMain.handle('view:setSidebarHidden', (_event, hidden: boolean) => setMenuState({ sidebarHidden: hidden }))
   ipcMain.handle('view:setEditorFocused', (_event, focused: boolean) => setMenuState({ editorFocused: focused }))
+  ipcMain.handle('view:setCanResetNow', (_event, can: boolean) => setMenuState({ canResetNow: can }))
   ipcMain.handle('help:shortcuts', () =>
     shortcutGroups(
       menuTemplate({ isMac: process.platform === 'darwin', appName: app.name, dev: false, ...menuState }, () => {})

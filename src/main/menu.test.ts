@@ -20,7 +20,8 @@ const STATE: MenuState = {
   sidebarHidden: false,
   inspectorOpen: false,
   focusMode: false,
-  editorFocused: false
+  editorFocused: false,
+  canResetNow: false
 }
 
 type Item = MenuItemConstructorOptions
@@ -58,8 +59,9 @@ const SPEC: [string, string, string | undefined][] = [
   ['Archive', 'quit', n('Cmd+Q')],
   ['File', 'New Entry', n('Cmd+N')],
   ['File', 'New Thought', n('Shift+Cmd+N')],
-  ['File', 'Today', n('Cmd+T')],
+  ['File', 'Now', n('Cmd+T')],
   ['File', 'Create Checkpoint…', n('Shift+Cmd+S')],
+  ['File', 'Reset Now…', undefined],
   ['File', 'Save', n('Cmd+S')],
   ['File', 'close', n('Cmd+W')],
   ['Edit', 'undo', n('Cmd+Z')],
@@ -139,6 +141,15 @@ describe('menuTemplate', () => {
       menu(menuTemplate({ ...STATE, editorFocused }, () => {}), 'Format').filter((i) => i.type !== 'separator')
     expect(formatItems(false).every((i) => i.enabled === false)).toBe(true)
     expect(formatItems(true).every((i) => i.enabled !== false)).toBe(true)
+  })
+
+  it('enables Reset Now… only while the Now page has text', () => {
+    expect(find(menuTemplate(STATE, () => {}), 'File', 'Reset Now…').item.enabled).toBe(false)
+    expect(find(menuTemplate({ ...STATE, canResetNow: true }, () => {}), 'File', 'Reset Now…').item.enabled).toBe(true)
+  })
+
+  it('has no Today item: Now replaced it', () => {
+    expect(menu(menuTemplate(STATE, () => {}), 'File').some((i) => i.label === 'Today')).toBe(false)
   })
 
   it('shows Reload and the developer tools only in development', () => {

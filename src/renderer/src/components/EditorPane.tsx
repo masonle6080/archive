@@ -8,17 +8,34 @@ import { EntryEditor, type OpenLinkEditor } from '@renderer/components/EntryEdit
 import { FormatPopover } from '@renderer/components/FormatPopover'
 import { FORMAT_COMMANDS } from '@renderer/editor/format'
 import { RevisionPreview } from '@renderer/components/RevisionPreview'
+import { CheckpointSheet } from '@renderer/components/CheckpointSheet'
 import {
   BookmarkIcon,
+  ResetIcon,
   SearchIcon, EnterFocusIcon, ExitFocusIcon,
+  SidebarLeftIcon,
   SidebarRightIcon,
   TextFormatIcon
 } from '@renderer/components/icons'
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** The Reset sheet's suggested checkpoint name: "Now: 14 Dec 2026". */
+function resetName(date: Date): string {
+  return `Now: ${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`
+}
+
 // The editor pane: a toolbar, then the entry's title and rich-text body in a
 // 680px column. The inspector opens to the right of this pane.
+//
+// For the Now page the title is fixed, and the toolbar has Reset (also File →
+// Reset Now…): a sheet asks for a checkpoint name, then the page is kept as
+// that checkpoint and emptied. The editor then reloads, so Undo cannot
+// cross the reset; History brings the old text back.
 export function EditorPane({
   entryId,
+  nowPage = false,
+  onShowSidebar,
   refreshToken,
   onSaved,
   insetForTrafficLights,
@@ -32,6 +49,10 @@ export function EditorPane({
   onEndPreview
 }: {
   entryId: number | null
+  /** The open entry is the Now page. */
+  nowPage?: boolean
+  /** Shows the sidebar; given when it is hidden and no list shows its button. */
+  onShowSidebar?: () => void
   refreshToken: number
   /** An edit was saved: the list's titles, previews, and order may change. */
   onSaved: (entry: Entry) => void
@@ -61,6 +82,7 @@ export function EditorPane({
   // Bumped by a restore: the editor remounts and loads the restored text.
   const [editorVersion, setEditorVersion] = useState(0)
   const [preview, setPreview] = useState<RevisionDetail | null>(null)
+  const [resetOpen, setResetOpen] = useState(false)
 
   useEffect(() => {
     let current = true
@@ -103,6 +125,36 @@ export function EditorPane({
     onEndPreview()
     onSaved(restored)
   }
+
+  // Reset is possible when the Now page shows with saved text. (Autosave
+  // runs a second after typing, so new text enables it then.)
+  const canReset = nowPage && !!shown && !previewing && shown.body.trim() !== ''
+  useEffect(() => {
+    void window.api.view.setCanResetNow(canReset)
+  }, [canReset])
+  useEffect(() => () => void window.api.view.setCanResetNow(false), [])
+  const openReset = useCallback(() => {
+    if (canReset) setResetOpen(true)
+  }, [canReset])
+  useEffect(() => window.api.onMenu('menu:reset-now', openReset), [openReset])
+
+  // Save pending edits first, so the checkpoint keeps what is on screen.
+  // A page that turns out empty is left as it is.
+  async function resetNow(name: string): Promise<void> {
+    if (!shown) return
+    await flushAll()
+    try {
+      const page = await window.api.entries.resetNow(name)
+      setEntry(page)
+      setEditorVersion((v) => v + 1)
+      onSaved(page)
+    } catch (error) {
+      console.error('Reset failed:', error)
+    } finally {
+      setResetOpen(false)
+    }
+  }
+
   const onLinkEditor = useCallback((open: OpenLinkEditor | null) => setOpenLink(() => open), [])
   const closeFormat = useCallback(() => setFormatOpen(false), [])
   const canFormat = !!editor && !!shown && !shown.deletedAt && !previewing
@@ -152,6 +204,17 @@ export function EditorPane({
           scrolled ? 'border-b-hairline' : ''
         ].join(' ')}
       >
+        {onShowSidebar && (
+          <button
+            type="button"
+            onClick={onShowSidebar}
+            className="tool-button"
+            aria-label="Show Sidebar"
+            title="Show Sidebar (⌃⌘S)"
+          >
+            <SidebarLeftIcon size={18} />
+          </button>
+        )}
         <button
           type="button"
           data-format-button
@@ -173,6 +236,18 @@ export function EditorPane({
           >
             {status === 'editing' ? 'Editing' : 'Saved'}
           </span>
+        )}
+        {nowPage && (
+          <button
+            type="button"
+            disabled={!canReset}
+            onClick={openReset}
+            className="tool-button"
+            aria-label="Reset"
+            title="Reset: keep this page as a checkpoint, then clear it"
+          >
+            <ResetIcon size={17} />
+          </button>
         )}
         <button
           type="button"
@@ -255,6 +330,7 @@ export function EditorPane({
             <EntryEditor
               key={`${shown.id}:${editorVersion}`}
               entry={shown}
+              titleLocked={nowPage}
               onSaved={onSaved}
               onStatus={setStatus}
               onEditor={setEditor}
@@ -267,6 +343,16 @@ export function EditorPane({
           )
         )}
       </div>
+      {resetOpen && (
+        <CheckpointSheet
+          title="Reset Now"
+          detail="Keeps this page as a checkpoint in History, then clears it."
+          initialName={resetName(new Date())}
+          confirmLabel="Save and Clear"
+          onConfirm={resetNow}
+          onCancel={() => setResetOpen(false)}
+        />
+      )}
     </section>
   )
 }

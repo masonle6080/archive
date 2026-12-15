@@ -22,6 +22,8 @@ export interface MenuState {
   focusMode: boolean
   /** The entry body editor has the focus: the Format items are enabled. */
   editorFocused: boolean
+  /** The Now page shows and has text: Reset Now… is enabled. */
+  canResetNow: boolean
 }
 
 /**
@@ -100,9 +102,10 @@ export function menuTemplate(state: MenuState, run: (id: string) => void): Item[
     submenu: [
       command('new-entry', 'New Entry', 'CmdOrCtrl+N'),
       command('new-thought', 'New Thought', 'Shift+CmdOrCtrl+N'),
-      command('today', 'Today', 'CmdOrCtrl+T'),
+      command('now', 'Now', 'CmdOrCtrl+T'),
       separator,
       command('checkpoint', 'Create Checkpoint…', 'Shift+CmdOrCtrl+S'),
+      command('reset-now', 'Reset Now…', undefined, { enabled: state.canResetNow }),
       // Autosave saves on its own; Save only flushes the pending save.
       command('save', 'Save', 'CmdOrCtrl+S'),
       separator,

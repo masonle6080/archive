@@ -13,7 +13,8 @@ const DEFAULT_SETTINGS: Settings = {
   lastOpen: null
 }
 
-const SELECTION_KINDS = ['today', 'all', 'thoughts', 'folder', 'trash']
+// 'today' is the removed Today view: a saved one reads as Now (see lastOpenOf).
+const SELECTION_KINDS = ['now', 'today', 'all', 'thoughts', 'folder', 'trash']
 
 function isId(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0
@@ -29,8 +30,9 @@ function isLastOpen(value: unknown): value is LastOpen {
   return entryId === null || isId(entryId)
 }
 
-/** A clean copy, so no stray keys reach the file. */
+/** A clean copy, so no stray keys reach the file. A saved Today opens Now. */
 function lastOpenOf(value: LastOpen): LastOpen {
+  if ((value.selection.kind as string) === 'today') return { selection: { kind: 'now' }, entryId: null }
   const selection =
     value.selection.kind === 'folder'
       ? { kind: 'folder' as const, id: value.selection.id }

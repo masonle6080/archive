@@ -1,29 +1,40 @@
 import { useEffect, useRef, useState } from 'react'
 
-// The Create Checkpoint sheet (File → Create Checkpoint…, Shift+Cmd+S, or
-// the toolbar's Checkpoint button). It slides down from under the toolbar
-// and blocks the window: Return creates, Esc cancels.
+// A sheet that asks for a checkpoint name: Create Checkpoint (File → Create
+// Checkpoint…, Shift+Cmd+S, or the toolbar's Checkpoint button), and Reset
+// Now, which keeps the Now page as a checkpoint before it empties it. It
+// slides down from under the toolbar and blocks the window: Return confirms,
+// Esc cancels.
 export function CheckpointSheet({
-  onCreate,
-  onCancel
+  onConfirm,
+  onCancel,
+  title = 'Create Checkpoint',
+  detail = 'A checkpoint keeps this version of the entry. Checkpoints are never removed.',
+  initialName = '',
+  confirmLabel = 'Create'
 }: {
-  onCreate: (name: string) => Promise<void>
+  onConfirm: (name: string) => Promise<void>
   onCancel: () => void
+  title?: string
+  detail?: string
+  initialName?: string
+  confirmLabel?: string
 }): JSX.Element {
-  const [name, setName] = useState('')
+  const [name, setName] = useState(initialName)
   const [busy, setBusy] = useState(false)
   const field = useRef<HTMLInputElement>(null)
-  const canCreate = name.trim().length > 0 && !busy
+  const canConfirm = name.trim().length > 0 && !busy
 
   useEffect(() => {
     field.current?.focus()
+    field.current?.select()
   }, [])
 
   async function submit(): Promise<void> {
-    if (!canCreate) return
+    if (!canConfirm) return
     setBusy(true)
     try {
-      await onCreate(name.trim())
+      await onConfirm(name.trim())
     } finally {
       setBusy(false)
     }
@@ -54,11 +65,9 @@ export function CheckpointSheet({
         }}
       >
         <h2 id="checkpoint-sheet-title" className="text-[13px] font-bold">
-          Create Checkpoint
+          {title}
         </h2>
-        <p className="mt-1 text-[12px] text-label-2">
-          A checkpoint keeps this version of the entry. Checkpoints are never removed.
-        </p>
+        <p className="mt-1 text-[12px] text-label-2">{detail}</p>
         <label className="mt-3 block">
           <span className="sr-only">Checkpoint name</span>
           <input
@@ -74,8 +83,8 @@ export function CheckpointSheet({
           <button type="button" className="push-button" onClick={onCancel}>
             Cancel
           </button>
-          <button type="submit" className="push-button is-default" disabled={!canCreate}>
-            Create
+          <button type="submit" className="push-button is-default" disabled={!canConfirm}>
+            {confirmLabel}
           </button>
         </div>
       </form>

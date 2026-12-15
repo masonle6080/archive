@@ -21,8 +21,8 @@ function storedTab(): Tab {
   return value === 'info' || value === 'history' ? value : 'brainstorm'
 }
 
-// The right pane: Brainstorm, Info, and History for the open entry.
-// Every tab stays mounted and only the selected one shows, so a pending
+// The right pane: Brainstorm, Info, and History for the open entry (History
+// only, for the Now page). Every tab stays mounted and only the selected one shows, so a pending
 // brainstorm save is not lost when the user switches tabs.
 export function Inspector({
   entryId,
@@ -30,7 +30,8 @@ export function Inspector({
   refreshToken,
   onFolderChanged,
   previewRevisionId,
-  onPreview
+  onPreview,
+  historyOnly = false
 }: {
   entryId: number | null
   folders: Folder[]
@@ -41,8 +42,13 @@ export function Inspector({
   previewRevisionId: number | null
   /** Shows a snapshot read-only in the editor area, or ends the preview. */
   onPreview: (revisionId: number | null) => void
+  /** Show the History tab only (the Now page): no Brainstorm, no Info. */
+  historyOnly?: boolean
 }): JSX.Element {
-  const [tab, setTab] = useState<Tab>(storedTab)
+  const [chosenTab, setChosenTab] = useState<Tab>(storedTab)
+  // The Now page shows History, and leaves the stored choice as it was.
+  const tab: Tab = historyOnly ? 'history' : chosenTab
+  const tabs = historyOnly ? TABS.filter((t) => t.id === 'history') : TABS
   const [entry, setEntry] = useState<Entry | null>(null)
 
   useEffect(() => {
@@ -61,7 +67,7 @@ export function Inspector({
 
   function selectTab(next: Tab): void {
     localStorage.setItem(TAB_KEY, next)
-    setTab(next)
+    setChosenTab(next)
   }
 
   // A saved brainstorm, kept here so a later render shows the new text.
@@ -84,13 +90,13 @@ export function Inspector({
             // a tab stop.
             if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
             e.preventDefault()
-            const index = TABS.findIndex((t) => t.id === tab)
-            const next = TABS[(index + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length]
+            const index = tabs.findIndex((t) => t.id === tab)
+            const next = tabs[(index + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length]
             selectTab(next.id)
             document.getElementById(`inspector-tab-${next.id}`)?.focus()
           }}
         >
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -108,7 +114,7 @@ export function Inspector({
         </div>
       </div>
 
-      {TABS.map((t) => (
+      {tabs.map((t) => (
         <div
           key={t.id}
           role="tabpanel"

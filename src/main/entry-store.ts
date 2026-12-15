@@ -3,6 +3,7 @@ import type {
   Entry,
   EntryContent,
   EntryInput,
+  EntryKind,
   EntrySort,
   EntrySummary,
   Folder,
@@ -29,17 +30,11 @@ interface EntryRow {
   created_at: string
   updated_at: string
   deleted_at: string | null
-  journal_date: string | null
+  kind: EntryKind
 }
 
-/** The name of the folder Today files journal entries in. */
-export const JOURNAL_FOLDER = 'Journal'
-
-/** A Date's local day as YYYY-MM-DD. */
-function localDay(date: Date): string {
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
+/** The Now page's title. It is fixed: a save cannot change it. */
+export const NOW_TITLE = 'Now'
 
 interface RevisionRow {
   id: number
@@ -58,9 +53,8 @@ export interface EntryStore {
    */
   list(folderId: number | null, sort?: EntrySort): EntrySummary[]
   /**
-   * The entries in a scope (as `list` and `listJournal` give them, in the
-   * same sort) whose title or visible body text contains the query, in any
-   * case. The body is matched as a reader sees it: media file names, link
+   * The entries in a scope (as `list` gives them, in the same sort) whose
+   * title or visible body text contains the query, in any case. The body is matched as a reader sees it: media file names, link
    * URLs, and HTML tags do not match; alt text and link text do. `%` and `_`
    * are plain characters. A blank query returns the whole scope.
    */
@@ -124,7 +118,7 @@ export interface EntryStore {
   purgeTrash(): number
   /**
    * A new entry with the title ("<title> copy"), body, brainstorm, and folder
-   * of another, dated now. It has no revisions and no journal date. Media
+   * of another, dated now. It has no revisions. Media
    * files are shared by name: the sweep keeps a file while any body names it.
    */
   duplicate(id: number): Entry
@@ -158,23 +152,16 @@ export interface EntryStore {
    */
   promoteThought(id: number, folderId: number | null): Entry
   /**
-   * Today's journal entry: the newest entry, not trashed, whose journal_date
-   * is the clock's local day. It is found by that date only, so a renamed or
-   * moved entry is still today's. Null when there is none; creates nothing.
+   * The Now page, created on first open: titled Now, empty, in no folder.
+   * There is only ever one.
    */
-  findToday(): Entry | null
+  openNow(): Entry
   /**
-   * Today's journal entry, created when there is none: empty, titled with
-   * the localized date ("Wednesday, December 9"), in the Journal folder
-   * (created when missing; the name matches in any case). A trashed entry
-   * for today does not count, so Today then creates a new one.
+   * Starts the Now page over: ends its session, keeps the page as a
+   * checkpoint with the given name, then empties the body, in one
+   * transaction. A blank page or a blank name is refused. Returns the page.
    */
-  openToday(): Entry
-  /**
-   * What the sidebar's Today shows: entries not in the trash that are in
-   * the Journal folder or that Today made. Creates nothing.
-   */
-  listJournal(sort?: EntrySort): EntrySummary[]
+  resetNow(name: string): Entry
 }
 
 // The entry store reads and writes entries, folders, revisions, and thoughts
@@ -182,13 +169,19 @@ export interface EntryStore {
 // transaction. The store never deletes files: after each of those commits it
 // calls `sweep`, which lets the media library free unreferenced files. A sweep
 // failure is logged and never fails the committed write.
+//
+// The Now page is an entry row with kind = 'now'. Every list, search, and
+// folder count leaves it out, and the entry actions (trash, move, delete,
+// duplicate, brainstorm) refuse it, so it can only be opened, edited, and
+// reset.
 export function createEntryStore(
   db: Database.Database,
   sweep: () => void,
-  clock: Clock = () => new Date(),
-  locale?: string
+  clock: Clock = () => new Date()
 ): EntryStore {
-  const ENTRY_COLUMNS = `id, folder_id, title, body, brainstorm, created_at, updated_at, deleted_at, journal_date`
+  const ENTRY_COLUMNS = `id, folder_id, title, body, brainstorm, created_at, updated_at, deleted_at, kind`
+  // Every entry a list may show: never the Now page.
+  const ORDINARY = `kind = 'entry'`
 
   function toSummary(row: EntryRow): EntrySummary {
     return {
@@ -198,7 +191,7 @@ export function createEntryStore(
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       deletedAt: row.deleted_at,
-      journalDate: row.journal_date,
+      kind: row.kind,
       preview: previewLine(row.body)
     }
   }
@@ -214,18 +207,15 @@ export function createEntryStore(
     title: 'title COLLATE NOCASE ASC, id ASC'
   }
 
-  // The SQL condition and parameters for the entries in a scope, not trashed.
+  // The SQL condition and parameters for the entries in a scope: not
+  // trashed, and never the Now page.
   function scopeWhere(scope: SearchScope): { where: string; params: unknown[] } {
+    const listed = `deleted_at IS NULL AND ${ORDINARY}`
     switch (scope.kind) {
       case 'all':
-        return { where: 'deleted_at IS NULL', params: [] }
+        return { where: listed, params: [] }
       case 'folder':
-        return { where: 'deleted_at IS NULL AND folder_id = ?', params: [scope.id] }
-      case 'journal':
-        return {
-          where: 'deleted_at IS NULL AND (journal_date IS NOT NULL OR folder_id = ?)',
-          params: [journalFolderId()]
-        }
+        return { where: `${listed} AND folder_id = ?`, params: [scope.id] }
     }
   }
 
@@ -258,7 +248,7 @@ export function createEntryStore(
     const rows = db
       .prepare(
         `SELECT ${ENTRY_COLUMNS} FROM entry
-         WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC`
+         WHERE deleted_at IS NOT NULL AND ${ORDINARY} ORDER BY deleted_at DESC, id DESC`
       )
       .all()
     return (rows as EntryRow[]).map(toSummary)
@@ -275,6 +265,18 @@ export function createEntryStore(
     const entry = get(id)
     if (!entry) throw new Error('Entry not found')
     return entry
+  }
+
+  // An entry that the entry actions (trash, move, delete, duplicate,
+  // brainstorm) may touch: it exists and is not the Now page.
+  function getOrdinary(id: number): Entry {
+    const entry = getExisting(id)
+    refuseNow(entry)
+    return entry
+  }
+
+  function refuseNow(entry: Entry | null): void {
+    if (entry?.kind === 'now') throw new Error('The Now page cannot be moved, deleted, or copied')
   }
 
   const history = createHistory(db, clock, get)
@@ -326,9 +328,10 @@ export function createEntryStore(
   function updateContent(id: number, content: EntryContent): Entry {
     const changed = db.transaction(() => {
       const current = getExisting(id)
-      if (current.title === content.title && current.body === content.body) return false
+      const title = current.kind === 'now' ? NOW_TITLE : content.title
+      if (current.title === title && current.body === content.body) return false
       history.noteSave(current)
-      writeContent(id, { title: content.title, body: content.body, brainstorm: current.brainstorm })
+      writeContent(id, { title, body: content.body, brainstorm: current.brainstorm })
       return true
     })()
     if (changed) sweepAfterCommit()
@@ -357,7 +360,7 @@ export function createEntryStore(
     const move = db.prepare(`UPDATE entry SET folder_id = ? WHERE id = ?`)
     db.transaction(() => {
       for (const id of ids) {
-        getExisting(id)
+        getOrdinary(id)
         move.run(folderId, id)
       }
     })()
@@ -380,6 +383,8 @@ export function createEntryStore(
   }
 
   function updateBrainstorm(id: number, text: string): void {
+    // The Now page has no brainstorm.
+    refuseNow(get(id))
     db.prepare(`UPDATE entry SET brainstorm = ? WHERE id = ?`).run(text, id)
   }
 
@@ -388,7 +393,7 @@ export function createEntryStore(
     const mark = db.prepare(`UPDATE entry SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL`)
     db.transaction(() => {
       for (const id of ids) {
-        getExisting(id)
+        getOrdinary(id)
         mark.run(stamp, id)
       }
     })()
@@ -403,7 +408,13 @@ export function createEntryStore(
     // ON DELETE CASCADE removes the revision rows, so the sweep frees every
     // file only these entries and their revisions named.
     const remove = db.prepare(`DELETE FROM entry WHERE id = ?`)
-    db.transaction(() => ids.forEach((id) => remove.run(id)))()
+    db.transaction(() => {
+      for (const id of ids) {
+        // A missing id deletes nothing, as before; the Now page is refused.
+        refuseNow(get(id))
+        remove.run(id)
+      }
+    })()
     sweepAfterCommit()
   }
 
@@ -417,7 +428,7 @@ export function createEntryStore(
   }
 
   function duplicate(id: number): Entry {
-    const source = getExisting(id)
+    const source = getOrdinary(id)
     const stamp = sqlTime(clock())
     const result = db
       .prepare(
@@ -464,6 +475,7 @@ export function createEntryStore(
         `SELECT folder.id AS id, folder.name AS name, COUNT(entry.id) AS count
          FROM folder
          LEFT JOIN entry ON entry.folder_id = folder.id AND entry.deleted_at IS NULL
+           AND entry.${ORDINARY}
          GROUP BY folder.id
          ORDER BY folder.sort_order ASC, folder.id ASC`
       )
@@ -566,49 +578,43 @@ export function createEntryStore(
     return (db.prepare(`SELECT COUNT(*) AS n FROM thought`).get() as { n: number }).n
   }
 
-  function journalFolderId(): number | null {
-    const row = db
-      .prepare(`SELECT id FROM folder WHERE name = ? COLLATE NOCASE ORDER BY sort_order, id LIMIT 1`)
-      .get(JOURNAL_FOLDER) as { id: number } | undefined
-    return row?.id ?? null
-  }
-
-  function findToday(): Entry | null {
-    const row = db
-      .prepare(
-        `SELECT ${ENTRY_COLUMNS} FROM entry
-         WHERE journal_date = ? AND deleted_at IS NULL
-         ORDER BY created_at DESC, id DESC LIMIT 1`
-      )
-      .get(localDay(clock())) as EntryRow | undefined
+  function findNow(): Entry | null {
+    const row = db.prepare(`SELECT ${ENTRY_COLUMNS} FROM entry WHERE kind = 'now'`).get() as
+      | EntryRow
+      | undefined
     return row ? toEntry(row) : null
   }
 
-  function openToday(): Entry {
+  function openNow(): Entry {
     const id = db.transaction(() => {
-      const existing = findToday()
+      const existing = findNow()
       if (existing) return existing.id
-      const now = clock()
-      const title = new Intl.DateTimeFormat(locale, {
-        weekday: 'long',
-        month: 'long',
-        day: 'numeric'
-      }).format(now)
-      const folderId = journalFolderId() ?? createFolder(JOURNAL_FOLDER).id
-      const stamp = sqlTime(now)
+      const stamp = sqlTime(clock())
       const result = db
         .prepare(
-          `INSERT INTO entry (folder_id, title, body, brainstorm, created_at, updated_at, journal_date)
-           VALUES (?, ?, '', NULL, ?, ?, ?)`
+          `INSERT INTO entry (folder_id, title, body, brainstorm, created_at, updated_at, kind)
+           VALUES (NULL, ?, '', NULL, ?, ?, 'now')`
         )
-        .run(folderId, title, stamp, stamp, localDay(now))
+        .run(NOW_TITLE, stamp, stamp)
       return Number(result.lastInsertRowid)
     })()
     return getExisting(id)
   }
 
-  function listJournal(sort: EntrySort = 'modified'): EntrySummary[] {
-    return query({ kind: 'journal' }, sort, '')
+  function resetNow(name: string): Entry {
+    const trimmed = name.trim()
+    if (!trimmed) throw new Error('A reset needs a name')
+    const id = db.transaction(() => {
+      const page = openNow()
+      if (!page.body.trim()) throw new Error('The Now page is already empty')
+      // End the session first, so the text from its start is kept too.
+      history.endSession(page.id)
+      history.snapshot(getExisting(page.id), 'checkpoint', trimmed)
+      writeContent(page.id, { title: NOW_TITLE, body: '', brainstorm: page.brainstorm })
+      return page.id
+    })()
+    sweepAfterCommit()
+    return getExisting(id)
   }
 
   return {
@@ -650,8 +656,7 @@ export function createEntryStore(
     deleteThoughts,
     countThoughts,
     promoteThought,
-    findToday,
-    openToday,
-    listJournal
+    openNow,
+    resetNow
   }
 }

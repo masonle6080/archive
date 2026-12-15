@@ -28,7 +28,8 @@ const mediaBaseUrl =
 
 const MENU_CHANNELS = [
   'menu:new-entry',
-  'menu:today',
+  'menu:now',
+  'menu:reset-now',
   'menu:toggle-focus',
   'menu:exit-focus',
   'menu:toggle-inspector',
@@ -61,11 +62,10 @@ const api = {
     search: (query: string, scope: SearchScope, sort?: EntrySort): Promise<EntrySummary[]> =>
       ipcRenderer.invoke('entries:search', query, scope, sort),
     listTrashed: (): Promise<EntrySummary[]> => ipcRenderer.invoke('entries:listTrashed'),
-    /** The Journal folder's entries and every Today entry, not trashed. */
-    listJournal: (sort?: EntrySort): Promise<EntrySummary[]> =>
-      ipcRenderer.invoke('entries:listJournal', sort),
-    /** Today's journal entry; creates it (and the Journal folder) when missing. */
-    openToday: (): Promise<Entry> => ipcRenderer.invoke('entries:openToday'),
+    /** The Now page; created on first open. */
+    openNow: (): Promise<Entry> => ipcRenderer.invoke('entries:openNow'),
+    /** Keeps the Now page as a named checkpoint, then empties it. */
+    resetNow: (name: string): Promise<Entry> => ipcRenderer.invoke('entries:resetNow', name),
     get: (id: number): Promise<Entry | null> => ipcRenderer.invoke('entries:get', id),
     create: (input: EntryInput): Promise<Entry> => ipcRenderer.invoke('entries:create', input),
     /** Saves the title and body only; the brainstorm and folder stay as stored. */
@@ -141,6 +141,8 @@ const api = {
     /** Tells the main process whether the body editor has the focus, to enable the Format menu. */
     setEditorFocused: (focused: boolean): Promise<void> =>
       ipcRenderer.invoke('view:setEditorFocused', focused),
+    /** Tells the main process whether the Now page shows with text, to enable Reset Now…. */
+    setCanResetNow: (can: boolean): Promise<void> => ipcRenderer.invoke('view:setCanResetNow', can),
     /** Tells the main process the inspector state, to save it and label the menu. */
     setInspectorOpen: (open: boolean): Promise<void> =>
       ipcRenderer.invoke('view:setInspectorOpen', open),

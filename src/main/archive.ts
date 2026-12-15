@@ -14,8 +14,6 @@ export interface ArchiveInputs {
   ffmpegPath?: string | null
   /** The current time, for history dates. Tests inject one. */
   clock?: Clock
-  /** The locale for Today's date titles; the runtime default when omitted. */
-  locale?: string
 }
 
 export interface Archive {
@@ -40,8 +38,7 @@ export function openArchive({
   db,
   mediaDir,
   ffmpegPath = null,
-  clock = () => new Date(),
-  locale
+  clock = () => new Date()
 }: ArchiveInputs): Archive {
   mkdirSync(mediaDir, { recursive: true })
 
@@ -61,7 +58,7 @@ export function openArchive({
   media.sweep()
 
   return {
-    entries: createEntryStore(database, media.sweep, clock, locale),
+    entries: createEntryStore(database, media.sweep, clock),
     media,
     close: () => database.close()
   }

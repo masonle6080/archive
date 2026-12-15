@@ -21,6 +21,7 @@ import {
   type SidebarSelection
 } from '@renderer/lib/selection'
 import { parseDbDate } from '@renderer/lib/date'
+import { withFolderBadges } from '@renderer/lib/folder-badge'
 import { EMPTY_SELECTION, reconcile, selectOne, type ListSelection } from '@renderer/lib/multi-select'
 
 const SORT_KEY = 'archive.listSort'
@@ -33,8 +34,8 @@ function storedSort(): EntrySort {
 
 function listTitle(selection: SidebarSelection, folders: Folder[]): string {
   switch (selection.kind) {
-    case 'today':
-      return 'Today'
+    case 'now':
+      return 'Now'
     case 'all':
       return 'All Entries'
     case 'thoughts':
@@ -46,16 +47,14 @@ function listTitle(selection: SidebarSelection, folders: Folder[]): string {
   }
 }
 
-// The search scope of a sidebar selection; null for a list that cannot be
-// searched (Thoughts, Recently Deleted).
+// The search scope of a sidebar selection; null for a view that cannot be
+// searched (Now, Thoughts, Recently Deleted).
 function searchScope(selection: SidebarSelection): SearchScope | null {
   switch (selection.kind) {
     case 'all':
       return { kind: 'all' }
     case 'folder':
       return { kind: 'folder', id: selection.id }
-    case 'today':
-      return { kind: 'journal' }
     default:
       return null
   }
@@ -153,29 +152,33 @@ function App(): JSX.Element {
     return () => window.removeEventListener('blur', onBlur)
   }, [])
 
-  // A preview belongs to one entry: opening another entry ends it.
-  useEffect(() => setPreviewRevisionId(null), [selectedId])
-
   useEffect(() => followAppearance(), [])
 
-  // Today (the sidebar item, File → Today, Cmd+T): open today's journal
-  // entry, or create it. The list shows the Journal folder, with today's
-  // entry selected.
-  const openToday = useCallback(async () => {
-    const entry = await window.api.entries.openToday()
-    // Clear the list only when coming from another selection, so a second
-    // Today does not blank it.
-    if (selectionRef.current.kind !== 'today') setItems(null)
-    setSelection({ kind: 'today' })
-    setListSel(selectOne(entry.id))
-    refresh()
-  }, [refresh])
-  useEffect(() => window.api.onMenu('menu:today', () => void openToday()), [openToday])
+  // Now (the sidebar item, File → Now, Cmd+T): the one Now page, with no
+  // list beside it. The store creates the page on first open.
+  const [nowId, setNowId] = useState<number | null>(null)
+  useEffect(() => {
+    if (selection.kind !== 'now' || nowId !== null) return
+    let current = true
+    window.api.entries
+      .openNow()
+      .then((page) => current && setNowId(page.id))
+      .catch((error) => console.error('Opening Now failed:', error))
+    return () => {
+      current = false
+    }
+  }, [selection.kind, nowId])
+  const openNow = useCallback(() => {
+    if (selectionRef.current.kind === 'now') return
+    setItems(null)
+    setSelection({ kind: 'now' })
+  }, [])
+  useEffect(() => window.api.onMenu('menu:now', openNow), [openNow])
 
   // At launch: read the settings once. The inspector opens as it was left.
   // (The body font comes with the appearance, which the Settings window
   // changes live; see followAppearance.) The last sidebar selection and entry reopen; when that entry is
-  // gone or deleted, Today opens instead (see launchPlan).
+  // gone or deleted, Now opens instead (see launchPlan).
   useEffect(() => {
     const launch = async (): Promise<void> => {
       const settings = await window.api.settings.get()
@@ -186,17 +189,13 @@ function App(): JSX.Element {
         window.api.folders.list()
       ])
       const plan = launchPlan(saved, entry, folders.map((f) => f.id))
-      if (plan.kind === 'today') {
-        await openToday()
-      } else {
-        setSelection(plan.selection)
-        setListSel(plan.entryId === null ? EMPTY_SELECTION : selectOne(plan.entryId))
-      }
+      setSelection(plan.selection)
+      setListSel(plan.entryId === null ? EMPTY_SELECTION : selectOne(plan.entryId))
     }
     launch()
       .catch((error) => console.error('Launch restore failed:', error))
       .finally(() => setLaunched(true))
-  }, [openToday])
+  }, [])
 
   // View → Show / Hide Inspector (Opt+Cmd+I) and the toolbar button. The
   // main process saves the state and keeps the menu label in step.
@@ -250,6 +249,9 @@ function App(): JSX.Element {
     let loadedThoughts: Thought[] | null = null
     const load = async (): Promise<ListItem[]> => {
       switch (selection.kind) {
+        case 'now':
+          // The page shows alone: there is no list.
+          return []
         case 'thoughts':
           loadedThoughts = await window.api.thoughts.list()
           return thoughtItems(loadedThoughts)
@@ -261,15 +263,12 @@ function App(): JSX.Element {
             badge: purgeLabel(daysUntilPurge(parseDbDate(item.date), now))
           }))
         }
-        case 'today':
         case 'all':
         case 'folder': {
           const scope = searchScope(selection) as SearchScope
           const entries = query.trim()
             ? await window.api.entries.search(query, scope, sort)
-            : selection.kind === 'today'
-              ? await window.api.entries.listJournal(sort)
-              : await window.api.entries.list(selection.kind === 'folder' ? selection.id : null, sort)
+            : await window.api.entries.list(selection.kind === 'folder' ? selection.id : null, sort)
           return entryItems(entries, sort === 'created' ? 'createdAt' : 'updatedAt')
         }
       }
@@ -303,10 +302,6 @@ function App(): JSX.Element {
   useEffect(() => setQuery(''), [selection])
 
   function selectSidebar(next: SidebarSelection): void {
-    if (next.kind === 'today') {
-      void openToday()
-      return
-    }
     setItems(null)
     setSelection(next)
   }
@@ -351,9 +346,9 @@ function App(): JSX.Element {
     const entry = await window.api.entries.create({ title: '', body: '', brainstorm: null, folderId })
     // A new, empty entry matches no search: show the whole list.
     setQuery('')
-    // Thoughts and Recently Deleted do not list entries, and Today lists the
-    // journal only, so show the new one in All Entries.
-    if (selection.kind === 'thoughts' || selection.kind === 'trash' || selection.kind === 'today') {
+    // Now, Thoughts, and Recently Deleted do not list entries, so show the
+    // new one in All Entries.
+    if (selection.kind === 'now' || selection.kind === 'thoughts' || selection.kind === 'trash') {
       setSelection({ kind: 'all' })
     }
     setListSel(selectOne(entry.id))
@@ -555,15 +550,19 @@ function App(): JSX.Element {
     else if (choice === 'delete') await trashEntries(ids)
   }
 
-  const isEntryList = selection.kind !== 'thoughts'
-  const openEntryId = isEntryList ? selectedId : null
+  const isNow = selection.kind === 'now'
+  const openEntryId = isNow ? nowId : selection.kind === 'thoughts' ? null : selectedId
+
+  // A preview belongs to one entry: opening another entry ends it.
+  useEffect(() => setPreviewRevisionId(null), [openEntryId])
 
   // Save the selection and the open entry on each change, for the next
   // launch. Only once the list matches the selection: while it loads, the
-  // open entry may still be one from the previous list.
+  // open entry may still be one from the previous list. Now saves no entry:
+  // it always opens its one page.
   useEffect(() => {
     if (!launched || items === null) return
-    void window.api.view.setLastOpen({ selection, entryId: openEntryId })
+    void window.api.view.setLastOpen({ selection, entryId: isNow ? null : openEntryId })
   }, [launched, items, selection, openEntryId])
 
   // File → Create Checkpoint… (Shift+Cmd+S) and the toolbar button open the
@@ -582,7 +581,7 @@ function App(): JSX.Element {
     setCheckpointOpen(false)
     refresh()
   }
-  const canSort = selection.kind === 'all' || selection.kind === 'folder' || selection.kind === 'today'
+  const canSort = selection.kind === 'all' || selection.kind === 'folder'
   const scope = searchScope(selection)
 
   // Edit → Find (Cmd+F), also with the editor focused, and the editor's
@@ -620,8 +619,7 @@ function App(): JSX.Element {
   // Return in Quick Open: show the entry in a list that holds it (the current
   // one when it does, else its folder or All Entries), selected and open.
   function openFromQuickOpen(entry: EntrySummary): void {
-    const journalFolder = folders.find((f) => f.name.toLowerCase() === 'journal')?.id ?? null
-    const target = selectionForEntry(selection, entry, journalFolder)
+    const target = selectionForEntry(selection, entry)
     setQuery('')
     if (!sameSelection(target, selection)) {
       setItems(null)
@@ -651,10 +649,15 @@ function App(): JSX.Element {
           onDropEntries={dropEntries}
         />
       )}
-      {!focusMode && (
+      {!focusMode && !isNow && (
         <EntryList
           title={listTitle(selection, folders)}
-          items={items}
+          items={
+            // All Entries mixes folders: each row names its folder.
+            selection.kind === 'all' && items
+              ? withFolderBadges(items, (id) => folders.find((f) => f.id === id)?.name)
+              : items
+          }
           grouped={canSort ? sort !== 'title' : true}
           sort={canSort ? sort : undefined}
           onSortChange={changeSort}
@@ -724,9 +727,11 @@ function App(): JSX.Element {
       ) : (
         <EditorPane
           entryId={openEntryId}
+          nowPage={isNow}
+          onShowSidebar={isNow && sidebarHidden && !focusMode ? toggleSidebar : undefined}
           refreshToken={refreshToken}
           onSaved={refresh}
-          insetForTrafficLights={focusMode}
+          insetForTrafficLights={focusMode || (isNow && sidebarHidden)}
           inspectorOpen={!!inspectorOpen && !focusMode}
           onToggleInspector={focusMode ? undefined : toggleInspector}
           focusMode={focusMode}
@@ -745,13 +750,14 @@ function App(): JSX.Element {
           onFolderChanged={refresh}
           previewRevisionId={previewRevisionId}
           onPreview={setPreviewRevisionId}
+          historyOnly={isNow}
         />
       )}
       {quickOpenShown && (
         <QuickOpen folders={folders} onOpen={openFromQuickOpen} onClose={closeQuickOpen} />
       )}
       {checkpointOpen && (
-        <CheckpointSheet onCreate={createCheckpoint} onCancel={() => setCheckpointOpen(false)} />
+        <CheckpointSheet onConfirm={createCheckpoint} onCancel={() => setCheckpointOpen(false)} />
       )}
       {captureOpen && <ThoughtSheet onSave={saveCapture} onCancel={closeCapture} />}
       {helpOpen && <HelpSheet onClose={closeHelp} />}

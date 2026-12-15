@@ -38,8 +38,8 @@ export function HelpSheet({ onClose }: { onClose: () => void }): JSX.Element {
           </h2>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-[12px] leading-[1.45] text-label-2">
             <li>
-              <b className="font-semibold text-label">Today</b> opens or creates today’s journal entry in the
-              Journal folder.
+              <b className="font-semibold text-label">Now</b> (⌘T) is one page for current goals and things parked
+              for later. Reset keeps it as a checkpoint in History, then clears it.
             </li>
             <li>
               <b className="font-semibold text-label">Entries save themselves</b> as you type. Save (⌘S) saves now;

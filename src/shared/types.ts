@@ -1,5 +1,8 @@
 export type MediaType = 'image' | 'video'
 
+/** An ordinary entry, or the one Now page (see entry-store.ts). */
+export type EntryKind = 'entry' | 'now'
+
 export interface EntrySummary {
   id: number
   title: string
@@ -9,8 +12,8 @@ export interface EntrySummary {
   updatedAt: string
   /** When the entry went to Recently Deleted, or null when it is not trashed. */
   deletedAt: string | null
-  /** The local day (YYYY-MM-DD) Today made this entry for; null for other entries. */
-  journalDate: string | null
+  /** 'now' for the one Now page, which no list shows; 'entry' for every other entry. */
+  kind: EntryKind
   /** The first line of body text, without Markdown or media, for the entry list. */
   preview: string
 }
@@ -19,10 +22,10 @@ export interface EntrySummary {
 export type EntrySort = 'modified' | 'created' | 'title'
 
 /**
- * The entries a search looks in: every entry, one folder, or the journal
- * (what Today lists). Trashed entries are never searched.
+ * The entries a search looks in: every entry, or one folder. Trashed
+ * entries and the Now page are never searched.
  */
-export type SearchScope = { kind: 'all' } | { kind: 'folder'; id: number } | { kind: 'journal' }
+export type SearchScope = { kind: 'all' } | { kind: 'folder'; id: number }
 
 export interface Entry extends Omit<EntrySummary, 'preview'> {
   /** Markdown. Media live inline as `archive-media://<file>` references. */
@@ -108,9 +111,9 @@ export interface ConfirmOptions {
 export type BodyFont = 'serif' | 'sans'
 
 // What the sidebar has selected. The order of the sidebar is fixed:
-// Today, All Entries, Thoughts, the folders, Recently Deleted.
+// Now, All Entries, Thoughts, the folders, Recently Deleted.
 export type SidebarSelection =
-  | { kind: 'today' }
+  | { kind: 'now' }
   | { kind: 'all' }
   | { kind: 'thoughts' }
   | { kind: 'folder'; id: number }
@@ -119,7 +122,7 @@ export type SidebarSelection =
 /** The sidebar selection and the open entry, saved on change for the next launch. */
 export interface LastOpen {
   selection: SidebarSelection
-  /** The open entry; null when none is open (Thoughts, an empty list). */
+  /** The open entry; null when none is open (Now, Thoughts, an empty list). */
   entryId: number | null
 }
 

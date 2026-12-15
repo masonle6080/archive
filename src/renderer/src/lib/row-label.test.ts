@@ -20,4 +20,8 @@ describe('rowLabel', () => {
       'Old, 12/1/26, 29 days'
     )
   })
+
+  it('reads the folder once when the badge is the folder name', () => {
+    expect(rowLabel({ title: 'Trip', date: 'Today', folderName: 'Work', badge: 'Work' })).toBe('Trip, Today, in Work')
+  })
 })

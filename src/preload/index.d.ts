@@ -23,7 +23,8 @@ import type {
 
 type MenuChannel =
   | 'menu:new-entry'
-  | 'menu:today'
+  | 'menu:now'
+  | 'menu:reset-now'
   | 'menu:toggle-focus'
   | 'menu:exit-focus'
   | 'menu:toggle-inspector'
@@ -43,10 +44,10 @@ interface Api {
     search: (query: string, scope: SearchScope, sort?: EntrySort) => Promise<EntrySummary[]>
     /** Entries in Recently Deleted, most recently deleted first. */
     listTrashed: () => Promise<EntrySummary[]>
-    /** The Journal folder's entries and every Today entry, not trashed. */
-    listJournal: (sort?: EntrySort) => Promise<EntrySummary[]>
-    /** Today's journal entry; creates it (and the Journal folder) when missing. */
-    openToday: () => Promise<Entry>
+    /** The Now page; created on first open. */
+    openNow: () => Promise<Entry>
+    /** Keeps the Now page as a named checkpoint, then empties it. */
+    resetNow: (name: string) => Promise<Entry>
     get: (id: number) => Promise<Entry | null>
     create: (input: EntryInput) => Promise<Entry>
     /** Saves the title and body only; the brainstorm and folder stay as stored. */
@@ -113,6 +114,8 @@ interface Api {
     setSidebarHidden: (hidden: boolean) => Promise<void>
     /** Tells the main process whether the body editor has the focus, to enable the Format menu. */
     setEditorFocused: (focused: boolean) => Promise<void>
+    /** Tells the main process whether the Now page shows with text, to enable Reset Now…. */
+    setCanResetNow: (can: boolean) => Promise<void>
     /** Tells the main process the inspector state, to save it and label the menu. */
     setInspectorOpen: (open: boolean) => Promise<void>
     /** Saves the sidebar selection and the open entry, for the next launch. */

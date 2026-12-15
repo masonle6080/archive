@@ -13,7 +13,7 @@ let now = new Date(2026, 11, 9, 8, 30)
 
 beforeEach(() => {
   now = new Date(2026, 11, 9, 8, 30)
-  fx.reopen({ clock: () => now, locale: 'en-US' })
+  fx.reopen({ clock: () => now })
 })
 
 function entries() {
@@ -184,7 +184,7 @@ describe('duplicate', () => {
       brainstorm: 'ideas',
       folderId: travel.id,
       deletedAt: null,
-      journalDate: null
+      kind: 'entry'
     })
     expect(entries().listFolders()[0].count).toBe(2)
   })
@@ -205,15 +205,6 @@ describe('duplicate', () => {
     expect(entries().listRevisions(copy.id)).toEqual([])
     expect(copy.createdAt).toBe(sqlTime(now))
     expect(copy.updatedAt).toBe(sqlTime(now))
-  })
-
-  it('does not copy the journal date, so the copy is not Today', () => {
-    const today = entries().openToday()
-
-    const copy = entries().duplicate(today.id)
-
-    expect(copy.journalDate).toBeNull()
-    expect(entries().findToday()?.id).toBe(today.id)
   })
 
   it('throws for a missing entry', () => {
@@ -241,11 +232,11 @@ describe('folder delete', () => {
 })
 
 describe('trashed entries stay out of every list but Recently Deleted', () => {
-  // One live and one trashed entry in the Journal folder, from Today.
+  // One live and two trashed entries in one folder.
   function setUp(): { live: number; trashed: number; folder: number } {
-    const today = entries().openToday()
-    const folder = today.folderId as number
-    entries().trash(today.id)
+    const folder = entries().createFolder('Journal').id
+    const first = entries().create(entryInput({ title: 'First', folderId: folder }))
+    entries().trash(first.id)
     const live = entries().create(entryInput({ title: 'Live', folderId: folder }))
     const trashed = entries().create(entryInput({ title: 'Trashed', folderId: folder }))
     entries().trash(trashed.id)
@@ -271,11 +262,11 @@ describe('trashed entries stay out of every list but Recently Deleted', () => {
     expect(entries().listFolders().map((f) => f.count)).toEqual([1])
   })
 
-  it("Today's list and findToday", () => {
-    const { live } = setUp()
+  it('search', () => {
+    const { live, folder } = setUp()
 
-    expect(ids(entries().listJournal())).toEqual([live])
-    expect(entries().findToday()).toBeNull()
+    expect(ids(entries().search('', { kind: 'all' }))).toEqual([live])
+    expect(ids(entries().search('', { kind: 'folder', id: folder }))).toEqual([live])
   })
 
   it('Recently Deleted lists only the trashed entries', () => {

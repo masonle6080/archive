@@ -9,10 +9,12 @@ import type Database from 'better-sqlite3'
 //   and thoughts.
 // - 2: open editing sessions (edit_session), so a session survives a crash.
 // - 3: entry.journal_date, the local day (YYYY-MM-DD) of a Today entry.
+// - 4: entry.kind ('entry', or 'now' for the one Now page); Today and its
+//   journal_date are gone.
 //
 // `upgradeSchema` brings any database to the current version.
 
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 const SCHEMA_V1 = `
 CREATE TABLE folder (
@@ -80,8 +82,18 @@ ALTER TABLE entry ADD COLUMN journal_date TEXT;
 CREATE INDEX idx_entry_journal_date ON entry(journal_date);
 `
 
+// Today is gone, so journal_date goes; its entries stay where they are, as
+// ordinary entries. `kind` marks the one Now page (see entry-store.ts): the
+// partial unique index allows at most one.
+const SCHEMA_V4 = `
+DROP INDEX idx_entry_journal_date;
+ALTER TABLE entry DROP COLUMN journal_date;
+ALTER TABLE entry ADD COLUMN kind TEXT NOT NULL DEFAULT 'entry' CHECK (kind IN ('entry', 'now'));
+CREATE UNIQUE INDEX idx_entry_now ON entry(kind) WHERE kind = 'now';
+`
+
 // The steps from each version to the next. Step i takes version i to i + 1.
-const STEPS: Record<number, string> = { 1: SCHEMA_V2, 2: SCHEMA_V3 }
+const STEPS: Record<number, string> = { 1: SCHEMA_V2, 2: SCHEMA_V3, 3: SCHEMA_V4 }
 
 function upgradeFrom(db: Database.Database, version: number): void {
   for (let v = version; v < SCHEMA_VERSION; v++) db.exec(STEPS[v])
@@ -101,13 +113,16 @@ function columnNames(db: Database.Database, table: string): string[] {
 }
 
 // Brings the database to SCHEMA_VERSION. A new database gets the current
-// schema directly. A legacy database is backed up, then migrated in one
-// transaction: a failure at any step rolls back every change.
+// schema directly. An existing database (legacy or an older version) is
+// backed up, then migrated in one transaction: a failure at any step rolls
+// back every change.
 export function upgradeSchema(db: Database.Database, { backup }: UpgradeOptions): void {
   const version = db.pragma('user_version', { simple: true }) as number
   if (version >= SCHEMA_VERSION) return
 
   if (version >= 1) {
+    // Some steps drop columns (version 4 drops journal_date).
+    backup()
     db.transaction(() => {
       upgradeFrom(db, version)
       db.pragma(`user_version = ${SCHEMA_VERSION}`)

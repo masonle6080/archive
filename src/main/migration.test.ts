@@ -202,7 +202,7 @@ describe('legacy migration', () => {
       createdAt: '2025-01-02 09:00:00',
       updatedAt: '2025-01-03 09:00:00',
       deletedAt: null,
-      journalDate: null
+      kind: 'entry'
     })
     expect(entries.get(39)).toMatchObject({ body: 'Many folders.', brainstorm: null })
   })
@@ -382,14 +382,24 @@ describe('legacy migration failure', () => {
   })
 })
 
+// Turns the file back into a version 3 database: no kind, a journal_date.
+function downgradeToV3(db: Database.Database): void {
+  db.exec(`DROP INDEX idx_entry_now`)
+  db.exec(`ALTER TABLE entry DROP COLUMN kind`)
+  db.exec(`ALTER TABLE entry ADD COLUMN journal_date TEXT`)
+  db.exec(`CREATE INDEX idx_entry_journal_date ON entry(journal_date)`)
+  db.pragma('user_version = 3')
+}
+
 describe('schema version 1 to current', () => {
   it('adds the edit_session table and keeps every row', () => {
     const first = open()
     const entry = first.entries.create({ title: 'Kept', body: 'Body.', brainstorm: null, folderId: null })
     first.entries.createCheckpoint(entry.id, 'Kept too')
     close()
-    // Turn the file back into a version 1 database.
+    // Turn the file back into a version 1 database, by way of version 3.
     const db = new Database(dbPath)
+    downgradeToV3(db)
     db.exec(`DROP TABLE edit_session`)
     db.exec(`DROP INDEX idx_entry_journal_date`)
     db.exec(`ALTER TABLE entry DROP COLUMN journal_date`)
@@ -398,8 +408,8 @@ describe('schema version 1 to current', () => {
 
     const { entries } = open()
 
-    expect(query<{ v: number }>(`SELECT user_version AS v FROM pragma_user_version`)[0].v).toBe(3)
-    expect(entries.get(entry.id)).toMatchObject({ title: 'Kept', body: 'Body.' })
+    expect(query<{ v: number }>(`SELECT user_version AS v FROM pragma_user_version`)[0].v).toBe(4)
+    expect(entries.get(entry.id)).toMatchObject({ title: 'Kept', body: 'Body.', kind: 'entry' })
     expect(entries.listRevisions(entry.id).map((r) => r.name)).toEqual(['Kept too'])
     entries.updateContent(entry.id, { title: 'Kept', body: 'Changed.' })
     entries.endSession(entry.id)
@@ -407,35 +417,66 @@ describe('schema version 1 to current', () => {
   })
 })
 
-describe('schema version 2 to 3', () => {
-  it('adds journal_date, keeps every row, and backfills nothing', () => {
+describe('schema version 3 to 4', () => {
+  // Two journal entries Today made, in the Journal folder, and one other.
+  function writeV3(): { journal: number; folder: number; other: number } {
     const first = open()
     const folder = first.entries.createFolder('Journal')
-    const entry = first.entries.create({
+    const journal = first.entries.create({
       title: 'Wednesday, December 9',
-      body: 'Body.',
+      body: 'Dear diary.',
       brainstorm: null,
       folderId: folder.id
     })
-    first.entries.createCheckpoint(entry.id, 'Kept')
+    first.entries.createCheckpoint(journal.id, 'Kept')
+    const other = first.entries.create({ title: 'Other', body: '', brainstorm: null, folderId: null })
     close()
-    // Turn the file back into a version 2 database.
     const db = new Database(dbPath)
-    db.exec(`DROP INDEX idx_entry_journal_date`)
-    db.exec(`ALTER TABLE entry DROP COLUMN journal_date`)
-    db.pragma('user_version = 2')
+    downgradeToV3(db)
+    db.prepare(`UPDATE entry SET journal_date = '2026-12-09' WHERE id = ?`).run(journal.id)
     db.close()
+    return { journal: journal.id, folder: folder.id, other: other.id }
+  }
+
+  it('drops journal_date, adds kind, and keeps journal entries in the Journal folder', () => {
+    const { journal, folder, other } = writeV3()
 
     const { entries } = open()
 
-    expect(query<{ v: number }>(`SELECT user_version AS v FROM pragma_user_version`)[0].v).toBe(3)
-    // An entry titled like a date is not made a journal entry.
-    expect(entries.get(entry.id)).toMatchObject({
+    expect(query<{ v: number }>(`SELECT user_version AS v FROM pragma_user_version`)[0].v).toBe(4)
+    const columns = query<{ name: string }>(`SELECT name FROM pragma_table_info('entry')`).map((c) => c.name)
+    expect(columns).toContain('kind')
+    expect(columns).not.toContain('journal_date')
+    expect(entries.get(journal)).toMatchObject({
       title: 'Wednesday, December 9',
-      folderId: folder.id,
-      journalDate: null
+      body: 'Dear diary.',
+      folderId: folder,
+      kind: 'entry'
     })
-    expect(entries.listRevisions(entry.id).map((r) => r.name)).toEqual(['Kept'])
-    expect(entries.findToday()).toBeNull()
+    expect(entries.listRevisions(journal).map((r) => r.name)).toEqual(['Kept'])
+    expect(entries.list(folder).map((e) => e.id)).toEqual([journal])
+    expect(entries.list(null).map((e) => e.id).sort()).toEqual([journal, other].sort())
+  })
+
+  it('backs up the file first', () => {
+    writeV3()
+
+    open()
+
+    expect(backups()).toHaveLength(1)
+  })
+
+  it('allows only one Now page', () => {
+    writeV3()
+    open()
+    close()
+
+    const db = new Database(dbPath)
+    try {
+      db.exec(`INSERT INTO entry (title, kind) VALUES ('Now', 'now')`)
+      expect(() => db.exec(`INSERT INTO entry (title, kind) VALUES ('Now', 'now')`)).toThrow()
+    } finally {
+      db.close()
+    }
   })
 })

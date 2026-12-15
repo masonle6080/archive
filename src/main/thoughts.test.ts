@@ -93,7 +93,7 @@ describe('thought promote', () => {
       brainstorm: null,
       folderId: folder.id,
       deletedAt: null,
-      journalDate: null
+      kind: 'entry'
     })
     expect(fx.archive.entries.get(entry.id)).toEqual(entry)
     expect(fx.archive.entries.list(folder.id).map((e) => e.id)).toEqual([entry.id])

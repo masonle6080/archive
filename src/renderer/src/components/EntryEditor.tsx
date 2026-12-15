@@ -24,12 +24,15 @@ export type OpenLinkEditor = () => void
 // entry is imported and added at the end of the strip.
 export function EntryEditor({
   entry,
+  titleLocked = false,
   onSaved,
   onEditor,
   onLinkEditor,
   onStatus
 }: {
   entry: Entry
+  /** The title cannot change (the Now page): it shows read-only. */
+  titleLocked?: boolean
   onSaved: (entry: Entry) => void
   /** The autosave state, for the toolbar's quiet Saved / Editing label. */
   onStatus: (status: SaveStatus) => void
@@ -245,7 +248,8 @@ export function EntryEditor({
         ref={titleField}
         value={title}
         rows={1}
-        readOnly={!editable}
+        readOnly={!editable || titleLocked}
+        tabIndex={titleLocked ? -1 : undefined}
         placeholder="Title"
         aria-label="Title"
         spellCheck

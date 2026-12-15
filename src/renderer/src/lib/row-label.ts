@@ -13,6 +13,7 @@ export interface RowLabelParts {
 export function rowLabel({ title, date, folderName, badge }: RowLabelParts): string {
   const parts = [title.trim() || 'Untitled', date]
   if (folderName) parts.push(`in ${folderName}`)
-  if (badge) parts.push(badge)
+  // In All Entries the badge is the folder name: read it once.
+  if (badge && badge !== folderName) parts.push(badge)
   return parts.join(', ')
 }

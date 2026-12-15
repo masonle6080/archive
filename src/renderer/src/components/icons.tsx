@@ -42,12 +42,20 @@ export const SidebarRightIcon = (p: IconProps): JSX.Element => (
   </Icon>
 )
 
-/** calendar (Today) */
-export const CalendarIcon = (p: IconProps): JSX.Element => (
+/** scope (Now) */
+export const NowIcon = (p: IconProps): JSX.Element => (
   <Icon {...p}>
-    <rect x="2" y="3" width="12" height="11" rx="2" />
-    <path d="M2 6.5h12M5 1.8v2.4M11 1.8v2.4" />
-    <circle cx="8" cy="10" r="0.6" fill="currentColor" stroke="none" />
+    <circle cx="8" cy="8" r="5.5" />
+    <circle cx="8" cy="8" r="2" />
+    <path d="M8 1v2M8 13v2M1 8h2M13 8h2" />
+  </Icon>
+)
+
+/** arrow.counterclockwise (Reset) */
+export const ResetIcon = (p: IconProps): JSX.Element => (
+  <Icon {...p}>
+    <path d="M3.2 6.2A5.2 5.2 0 1 1 2.8 9" />
+    <path d="M2.6 2.8v3.6h3.6" />
   </Icon>
 )
 

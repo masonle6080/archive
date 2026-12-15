@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import type { Folder } from '../../../shared/types'
 import { sameSelection, type SidebarSelection } from '@renderer/lib/selection'
 import {
-  CalendarIcon,
   DocsIcon,
   FolderIcon,
   LightbulbIcon,
+  NowIcon,
   PlusIcon,
   SidebarLeftIcon,
   TrashIcon
@@ -179,7 +179,7 @@ export function Sidebar({
 
   // The items in sidebar order, for the arrow keys.
   const itemOrder: SidebarSelection[] = [
-    { kind: 'today' },
+    { kind: 'now' },
     { kind: 'all' },
     { kind: 'thoughts' },
     ...order.map((f) => ({ kind: 'folder' as const, id: f.id })),
@@ -204,7 +204,7 @@ export function Sidebar({
   }
 
   // Entry drags: a folder row or Recently Deleted highlights while entries
-  // are over it, and takes them on drop. All Entries, Today, and Thoughts
+  // are over it, and takes them on drop. Now, All Entries, and Thoughts
   // take no entries.
   function entryDragOver(e: React.DragEvent, target: EntryDropTarget): boolean {
     if (!isEntryDrag(e)) return false
@@ -315,11 +315,11 @@ export function Sidebar({
         className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-2.5"
       >
         <SidebarRow
-          id={rowId({ kind: 'today' })}
-          icon={<CalendarIcon />}
-          label="Today"
-          selected={is({ kind: 'today' })}
-          onSelect={() => onSelect({ kind: 'today' })}
+          id={rowId({ kind: 'now' })}
+          icon={<NowIcon />}
+          label="Now"
+          selected={is({ kind: 'now' })}
+          onSelect={() => onSelect({ kind: 'now' })}
         />
         <SidebarRow
           id={rowId({ kind: 'all' })}

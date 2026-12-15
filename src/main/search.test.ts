@@ -51,14 +51,6 @@ describe('entry search', () => {
     expect(titles('lighthouse', { kind: 'all' }).sort()).toEqual(['In Travel', 'Loose'])
   })
 
-  it('searches only the journal for Today', () => {
-    const today = fx.archive.entries.openToday()
-    fx.archive.entries.updateContent(today.id, { title: today.title, body: 'lighthouse' })
-    fx.archive.entries.create(entryInput({ title: 'Loose', body: 'lighthouse' }))
-
-    expect(titles('lighthouse', { kind: 'journal' })).toEqual([today.title])
-  })
-
   it('treats % and _ as plain characters', () => {
     fx.archive.entries.create(entryInput({ title: 'Percent', body: 'We are 100% sure.' }))
     fx.archive.entries.create(entryInput({ title: 'Plain', body: 'We are 1000 sure.' }))
