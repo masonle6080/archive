@@ -20,3 +20,6 @@ mac:
   category: public.app-category.productivity
   identity: null
   hardenedRuntime: false
+  extendInfo:
+    NSCameraUsageDescription: Archive uses the camera to record a video for an entry.
+    NSMicrophoneUsageDescription: Archive uses the microphone to record a video for an entry.

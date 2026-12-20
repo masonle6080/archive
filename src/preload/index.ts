@@ -19,6 +19,7 @@ import type {
   ShortcutGroup,
   Thought,
   ThemeSource,
+  TranscriptResult,
   Settings
 } from '../shared/types'
 
@@ -126,9 +127,13 @@ const api = {
       ipcRenderer.invoke('media:import', sourcePath),
     importData: (name: string, data: Uint8Array): Promise<ImportedMedia> =>
       ipcRenderer.invoke('media:importData', name, data),
+    importRecording: (name: string, data: Uint8Array): Promise<ImportedMedia> =>
+      ipcRenderer.invoke('media:importRecording', name, data),
     getPathForFile: (file: File): string => webUtils.getPathForFile(file),
     choose: (): Promise<string[]> => ipcRenderer.invoke('media:choose'),
     info: (fileName: string): Promise<{ duration: number | null }> => ipcRenderer.invoke('media:info', fileName),
+    transcribe: (fileName: string): Promise<TranscriptResult> =>
+      ipcRenderer.invoke('media:transcribe', fileName),
     showInFinder: (fileName: string): Promise<void> => ipcRenderer.invoke('media:showInFinder', fileName),
     copy: (fileName: string): Promise<void> => ipcRenderer.invoke('media:copy', fileName)
   },

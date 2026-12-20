@@ -8,6 +8,8 @@ import type { Entry } from '../../../shared/types'
 import { contentExtensions } from '@renderer/editor/schema'
 import { markdownSchema, parseMarkdown } from '@renderer/editor/markdown'
 import { ImageView, VideoView, importFiles, importPaths, mediaFiles } from '@renderer/editor/media-views'
+import { paragraphNodes, registerOpenEntry, type Addition } from '@renderer/editor/additions'
+import { dismissTranscription, transcribeInto, useTranscription } from '@renderer/lib/transcription'
 import { splitBody, type StripItem } from '@renderer/editor/strip'
 import { MediaStrip, STRIP_DRAG_TYPE } from '@renderer/components/MediaStrip'
 import { INLINE_STYLES, LINK_SHORTCUT, normalizeHref } from '@renderer/editor/format'
@@ -52,10 +54,14 @@ export function EntryEditor({
   const [loaded] = useState(() => splitBody(entry.body))
   const [media, setMedia] = useState<readonly StripItem[]>(loaded.media)
   const mediaRef = useRef(loaded.media as readonly StripItem[])
+  const transcription = useTranscription(entry.id)
+  const addRef = useRef<(addition: Addition) => void>(() => {})
+  const unregister = useRef<() => void>(() => {})
   const mounted = useRef(true)
   useEffect(
     () => () => {
       mounted.current = false
+      unregister.current()
     },
     []
   )
@@ -100,6 +106,8 @@ export function EntryEditor({
     onCreate: ({ editor: ed }) => {
       editorRef.current = ed
       save.setBaseline(entry.title, mediaRef.current, ed.state.doc)
+      // Only now: an earlier change would count as already saved.
+      unregister.current = registerOpenEntry(entry.id, (addition) => addRef.current(addition))
     },
     onUpdate: ({ editor: ed }) => save.change(titleRef.current, mediaRef.current, ed.state.doc)
   })
@@ -168,6 +176,20 @@ export function EntryEditor({
     },
     [changeMedia]
   )
+
+  // A recording or a transcript that arrives while this entry is open.
+  addRef.current = ({ media: items = [], paragraphs = [] }) => {
+    appendMedia(items)
+    const ed = editorRef.current
+    if (!ed || !paragraphs.length) return
+    // After the text, in place of an empty last paragraph. A plain
+    // transaction, so the cursor stays where the user is writing.
+    const { doc, schema, tr } = ed.state
+    const last = doc.lastChild
+    const end = doc.content.size
+    const from = last?.type.name === 'paragraph' && last.content.size === 0 ? end - last.nodeSize : end
+    ed.view.dispatch(tr.replaceWith(from, end, paragraphNodes(schema, paragraphs)))
+  }
 
   const addFromPanel = useCallback(async () => {
     const paths = await window.api.media.choose()
@@ -262,7 +284,27 @@ export function EntryEditor({
         }}
         className="entry-title entry-text block w-full resize-none overflow-hidden bg-transparent text-label placeholder:text-label-3"
       />
-      <MediaStrip items={media} editable={editable} onChange={changeMedia} onAdd={() => void addFromPanel()} />
+      <MediaStrip
+        items={media}
+        editable={editable}
+        onChange={changeMedia}
+        onAdd={() => void addFromPanel()}
+        onTranscribe={(fileName) => void transcribeInto(entry.id, fileName)}
+      />
+      {transcription && (
+        <p role="status" className="mt-2 text-[12px] text-label-2">
+          {transcription.kind === 'working' ? (
+            'Transcribing video…'
+          ) : (
+            <>
+              {transcription.message}{' '}
+              <button type="button" className="underline" onClick={() => dismissTranscription(entry.id)}>
+                Dismiss
+              </button>
+            </>
+          )}
+        </p>
+      )}
       <EditorContent editor={editor} className="mt-3" />
       {editor && (
         <SelectionToolbar

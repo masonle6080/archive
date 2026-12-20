@@ -27,10 +27,13 @@ import type {
   LastOpen,
   PopupMenuItem,
   SearchScope,
-  ThemeSource
+  ThemeSource,
+  TranscriptResult
 } from '../shared/types'
 import { openArchive } from './archive'
 import { findFfmpeg } from './ffmpeg'
+import { raiseLoudness } from './loudness'
+import { transcribe } from './transcribe'
 import { startMediaServer } from './media-server'
 import { moveDataFolder } from './data-folder'
 
@@ -392,12 +395,13 @@ app.whenReady().then(async () => {
   // Open the archive once, in the same data folder as before: the SQLite
   // database and media files live under userData.
   const userDataDir = app.getPath('userData')
+  const ffmpegPath = findFfmpeg()
   let archive: ReturnType<typeof openArchive>
   try {
     archive = openArchive({
       db: join(userDataDir, 'blog.db'),
       mediaDir: join(userDataDir, 'media'),
-      ffmpegPath: findFfmpeg()
+      ffmpegPath
     })
   } catch (error) {
     // A failed migration rolls back and leaves the database as it was. Do
@@ -528,6 +532,26 @@ app.whenReady().then(async () => {
       rmSync(temp, { force: true })
     }
   })
+  // A video from the Record Video sheet: raised to a normal loudness first.
+  // If that fails, the recording is imported as it is.
+  ipcMain.handle('media:importRecording', async (_event, name: string, data: Uint8Array) => {
+    const ext = extname(name).toLowerCase()
+    const temp = join(tmpdir(), `archive-recording-${randomUUID()}${ext}`)
+    const louder = join(tmpdir(), `archive-recording-${randomUUID()}${ext}`)
+    try {
+      writeFileSync(temp, data)
+      const raised =
+        ffmpegPath !== null &&
+        (await raiseLoudness(ffmpegPath, temp, louder).catch((error) => {
+          console.error('[record] could not raise the loudness:', error)
+          return false
+        }))
+      return importMedia(raised ? louder : temp)
+    } finally {
+      rmSync(temp, { force: true })
+      rmSync(louder, { force: true })
+    }
+  })
   // The strip's "+" tile: an Open panel for images and videos, as a sheet.
   ipcMain.handle('media:choose', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
@@ -543,6 +567,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('media:info', async (_event, fileName: string) => {
     const thumb = await archive.media.thumbnail(fileName)
     return { duration: thumb?.duration ?? null }
+  })
+  ipcMain.handle('media:transcribe', (_event, fileName: string): Promise<TranscriptResult> | TranscriptResult => {
+    const path = archive.media.filePath(fileName)
+    if (!path) return { error: 'The video file is missing.' }
+    return transcribe(path, ffmpegPath, join(userDataDir, 'models'))
   })
   ipcMain.handle('media:showInFinder', (_event, fileName: string) => {
     const path = archive.media.filePath(fileName)

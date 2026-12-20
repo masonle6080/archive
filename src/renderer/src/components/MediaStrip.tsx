@@ -25,7 +25,8 @@ export function MediaStrip({
   items,
   editable,
   onChange,
-  onAdd
+  onAdd,
+  onTranscribe
 }: {
   items: readonly StripItem[]
   editable: boolean
@@ -33,6 +34,8 @@ export function MediaStrip({
   onChange?: (items: readonly StripItem[]) => void
   /** The "+" tile; only when editable. */
   onAdd?: () => void
+  /** Transcribe, in a video's menu; only when editable. */
+  onTranscribe?: (fileName: string) => void
 }): JSX.Element | null {
   const [selected, setSelected] = useState(0)
   const [viewing, setViewing] = useState<number | null>(null)
@@ -108,11 +111,15 @@ export function MediaStrip({
       { type: 'separator' },
       { id: 'finder', label: 'Show in Finder', enabled: !!file },
       { id: 'copy', label: 'Copy', enabled: !!file },
+      ...(canEdit && onTranscribe && item.kind === 'video'
+        ? [{ type: 'separator' as const }, { id: 'transcribe', label: 'Transcribe', enabled: !!file }]
+        : []),
       ...(canEdit ? [{ type: 'separator' as const }, { id: 'remove', label: 'Remove' }] : [])
     ])
     if (choice === 'open') setViewing(index)
     else if (choice === 'finder' && file) void window.api.media.showInFinder(file)
     else if (choice === 'copy' && file) void window.api.media.copy(file)
+    else if (choice === 'transcribe' && file) onTranscribe?.(file)
     else if (choice === 'remove') remove(index)
   }
 

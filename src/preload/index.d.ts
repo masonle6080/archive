@@ -18,6 +18,7 @@ import type {
   ShortcutGroup,
   Thought,
   ThemeSource,
+  TranscriptResult,
   Settings
 } from '../shared/types'
 
@@ -98,12 +99,16 @@ interface Api {
     import: (sourcePath: string) => Promise<ImportedMedia>
     /** Imports media from bytes, for pasted media that has no file. */
     importData: (name: string, data: Uint8Array) => Promise<ImportedMedia>
+    /** Imports a video filmed in the app, raised to a normal loudness. */
+    importRecording: (name: string, data: Uint8Array) => Promise<ImportedMedia>
     /** The file's path on disk, or '' when it has none. */
     getPathForFile: (file: File) => string
     /** An Open panel (sheet) for images and videos; the chosen paths, or none. */
     choose: () => Promise<string[]>
     /** A video's length in seconds, for the strip badge; makes the thumbnail too. */
     info: (fileName: string) => Promise<{ duration: number | null }>
+    /** A video's speech as text; runs on this Mac and can take minutes. */
+    transcribe: (fileName: string) => Promise<TranscriptResult>
     showInFinder: (fileName: string) => Promise<void>
     /** Copies an image as image data, or a video as its file. */
     copy: (fileName: string) => Promise<void>

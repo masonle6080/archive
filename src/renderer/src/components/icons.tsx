@@ -231,3 +231,11 @@ export const PhotoIcon = (p: IconProps): JSX.Element => (
     <path d="m1.8 12 3.7-3.5 2.5 2.3 2.5-2.8 3.7 4" />
   </Icon>
 )
+
+/** video */
+export const VideoIcon = (p: IconProps): JSX.Element => (
+  <Icon {...p}>
+    <rect x="1.5" y="4" width="9" height="8" rx="2" />
+    <path d="m10.5 7.2 4-2.2v6l-4-2.2" />
+  </Icon>
+)

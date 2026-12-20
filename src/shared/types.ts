@@ -48,6 +48,9 @@ export interface ImportedMedia {
   type: MediaType
 }
 
+/** A video's speech as paragraphs, or why there is none, as a message to show. */
+export type TranscriptResult = { paragraphs: string[] } | { error: string }
+
 export interface Folder {
   id: number
   name: string

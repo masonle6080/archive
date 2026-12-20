@@ -8,6 +8,10 @@ import { EntryEditor, type OpenLinkEditor } from '@renderer/components/EntryEdit
 import { FormatPopover } from '@renderer/components/FormatPopover'
 import { FORMAT_COMMANDS } from '@renderer/editor/format'
 import { RevisionPreview } from '@renderer/components/RevisionPreview'
+import { RecordSheet } from '@renderer/components/RecordSheet'
+import { addToEntry } from '@renderer/editor/additions'
+import { stripItemFor } from '@renderer/editor/media-views'
+import { transcribeInto } from '@renderer/lib/transcription'
 import { CheckpointSheet } from '@renderer/components/CheckpointSheet'
 import {
   BookmarkIcon,
@@ -15,7 +19,8 @@ import {
   SearchIcon, EnterFocusIcon, ExitFocusIcon,
   SidebarLeftIcon,
   SidebarRightIcon,
-  TextFormatIcon
+  TextFormatIcon,
+  VideoIcon
 } from '@renderer/components/icons'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -83,6 +88,9 @@ export function EditorPane({
   const [editorVersion, setEditorVersion] = useState(0)
   const [preview, setPreview] = useState<RevisionDetail | null>(null)
   const [resetOpen, setResetOpen] = useState(false)
+  // The entry a video is being recorded for. It can differ from the open one:
+  // a menu command can open another entry while the sheet shows.
+  const [recordingFor, setRecordingFor] = useState<number | null>(null)
 
   useEffect(() => {
     let current = true
@@ -153,6 +161,16 @@ export function EditorPane({
     } finally {
       setResetOpen(false)
     }
+  }
+
+  // Adds the video to its entry, then transcribes it in the background.
+  async function saveRecording(entryId: number, video: File): Promise<void> {
+    const imported = await window.api.media.importRecording(
+      video.name,
+      new Uint8Array(await video.arrayBuffer())
+    )
+    await addToEntry(entryId, { media: [stripItemFor(imported)] })
+    void transcribeInto(entryId, imported.fileName)
   }
 
   const onLinkEditor = useCallback((open: OpenLinkEditor | null) => setOpenLink(() => open), [])
@@ -237,6 +255,16 @@ export function EditorPane({
             {status === 'editing' ? 'Editing' : 'Saved'}
           </span>
         )}
+        <button
+          type="button"
+          disabled={!canFormat}
+          onClick={() => shown && setRecordingFor(shown.id)}
+          className="tool-button"
+          aria-label="Record Video"
+          title="Record Video: film yourself and add the transcript"
+        >
+          <VideoIcon size={18} />
+        </button>
         {nowPage && (
           <button
             type="button"
@@ -343,6 +371,12 @@ export function EditorPane({
           )
         )}
       </div>
+      {recordingFor !== null && (
+        <RecordSheet
+          onSave={(video) => saveRecording(recordingFor, video)}
+          onClose={() => setRecordingFor(null)}
+        />
+      )}
       {resetOpen && (
         <CheckpointSheet
           title="Reset Now"
