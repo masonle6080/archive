@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { openArchive, type Archive, type ArchiveInputs } from './archive'
-import type { PostInput } from '../shared/types'
+import type { EntryInput } from '../shared/types'
 
 // Shared test setup: each test gets a fresh in-memory archive whose media
 // folder sits in a new temporary work folder. Test files only.
@@ -55,18 +55,18 @@ export function useArchiveFixture(): ArchiveFixture {
   return fixture
 }
 
-/** A minimal valid entry input: no excerpt, cover, categories, or media. */
-export function entryInput(overrides: Partial<PostInput> = {}): PostInput {
+/** A minimal valid entry input: no brainstorm and no folder. */
+export function entryInput(overrides: Partial<EntryInput> = {}): EntryInput {
   return {
-    slug: 'first-light',
     title: 'First light',
-    excerpt: null,
     body: 'The sun came up over the ridge.',
-    coverImagePath: null,
-    coverImageCaption: null,
     brainstorm: null,
-    categories: [],
-    media: [],
+    folderId: null,
     ...overrides
   }
+}
+
+/** The Markdown an entry body uses to show an imported image inline. */
+export function imageMarkdown(fileName: string, alt = ''): string {
+  return `![${alt}](archive-media://${fileName})`
 }

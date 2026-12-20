@@ -1,6 +1,7 @@
 import { createServer } from 'http'
 import { randomUUID } from 'crypto'
 import type { AddressInfo } from 'net'
+import type { MediaLibrary } from './media'
 
 // Serves the media library over loopback HTTP. Chromium's media player cannot
 // stream or seek over a custom scheme (electron/electron#38749): it treats the
@@ -9,21 +10,28 @@ import type { AddressInfo } from 'net'
 //
 // The server listens on 127.0.0.1 only, and every URL starts with a secret
 // path that changes each launch, so other local programs cannot guess URLs.
+//
+//   /<secret>/<file>          the media file, with Range support
+//   /<secret>/thumbs/<file>   its strip thumbnail (made on first request)
 
 export interface MediaServer {
-  /** `http://127.0.0.1:<port>/<secret>/`; append an encoded file name. */
+  /**
+   * `http://127.0.0.1:<port>/<secret>/`; append an encoded file name, or
+   * `thumbs/` and an encoded file name for its thumbnail.
+   */
   readonly baseUrl: string
   close(): Promise<void>
 }
 
 export async function startMediaServer(
-  serve: (request: Request) => Response
+  library: Pick<MediaLibrary, 'serve' | 'serveThumbnail'>
 ): Promise<MediaServer> {
   const secret = randomUUID()
 
   const server = createServer(async (req, res) => {
-    const [, prefix, fileName, ...rest] = (req.url ?? '').split('/')
-    if (prefix !== secret || !fileName || rest.length > 0) {
+    const [, prefix, ...path] = (req.url ?? '').split('/')
+    const isThumb = path.length === 2 && path[0] === 'thumbs'
+    if (prefix !== secret || !(path.length === 1 || isThumb) || !path[path.length - 1]) {
       res.writeHead(404).end()
       return
     }
@@ -32,10 +40,20 @@ export async function startMediaServer(
       return
     }
 
-    const range = req.headers.range
-    const response = serve(
-      new Request(`media://${fileName}`, { headers: range ? { range } : {} })
-    )
+    let response: Response
+    if (isThumb) {
+      let name: string
+      try {
+        name = decodeURIComponent(path[1])
+      } catch {
+        res.writeHead(404).end()
+        return
+      }
+      response = await library.serveThumbnail(name)
+    } else {
+      const range = req.headers.range
+      response = library.serve(new Request(`media://${path[0]}`, { headers: range ? { range } : {} }))
+    }
     res.writeHead(response.status, Object.fromEntries(response.headers))
     if (req.method === 'HEAD') {
       res.end()

@@ -3,38 +3,46 @@ export default {
   darkMode: 'class',
   content: ['./src/renderer/index.html', './src/renderer/src/**/*.{ts,tsx}'],
   theme: {
+    // HIG corner radii: 6 (controls, rows), 8, 10, 12 (sheets, popovers).
+    borderRadius: {
+      none: '0',
+      sm: '6px',
+      md: '8px',
+      lg: '10px',
+      xl: '12px',
+      full: '9999px'
+    },
     extend: {
       colors: {
-        paper: 'rgb(var(--color-paper) / <alpha-value>)',
-        line: {
-          50: 'rgb(var(--color-line-50) / <alpha-value>)',
-          100: 'rgb(var(--color-line-100) / <alpha-value>)',
-          200: 'rgb(var(--color-line-200) / <alpha-value>)',
-          300: 'rgb(var(--color-line-300) / <alpha-value>)'
+        accent: 'rgb(var(--accent) / <alpha-value>)',
+        content: 'rgb(var(--content) / <alpha-value>)',
+        red: 'rgb(var(--red) / <alpha-value>)',
+        label: {
+          DEFAULT: 'var(--label)',
+          2: 'var(--label-2)',
+          3: 'var(--label-3)',
+          4: 'var(--label-4)'
         },
-        ink: {
-          300: 'rgb(var(--color-ink-300) / <alpha-value>)',
-          400: 'rgb(var(--color-ink-400) / <alpha-value>)',
-          500: 'rgb(var(--color-ink-500) / <alpha-value>)',
-          600: 'rgb(var(--color-ink-600) / <alpha-value>)',
-          700: 'rgb(var(--color-ink-700) / <alpha-value>)',
-          800: 'rgb(var(--color-ink-800) / <alpha-value>)',
-          900: 'rgb(var(--color-ink-900) / <alpha-value>)'
+        separator: 'var(--separator)',
+        fill: {
+          1: 'var(--fill-1)',
+          2: 'var(--fill-2)',
+          3: 'var(--fill-3)',
+          4: 'var(--fill-4)'
         },
-        accent: {
-          400: 'rgb(var(--color-accent-400) / <alpha-value>)',
-          500: 'rgb(var(--color-accent-500) / <alpha-value>)',
-          600: 'rgb(var(--color-accent-600) / <alpha-value>)'
-        },
-        rose: {
-          600: 'rgb(var(--color-rose-600) / <alpha-value>)'
-        }
+        'selection-inactive': 'var(--selection-inactive)'
+      },
+      borderWidth: {
+        hairline: '0.5px'
+      },
+      borderColor: {
+        DEFAULT: 'var(--separator)'
       },
       fontFamily: {
-        // Inter and Newsreader are bundled from @fontsource-variable (imported in main.tsx), since
-        // the app runs fully offline under a strict CSP.
-        sans: ['"Inter Variable"', '-apple-system', 'BlinkMacSystemFont', 'system-ui', 'sans-serif'],
-        serif: ['"Newsreader Variable"', 'Georgia', 'serif'],
+        // SF Pro for the interface, New York for entry text. Both ship with
+        // macOS, so nothing is bundled.
+        sans: ['-apple-system', 'BlinkMacSystemFont', 'system-ui', 'sans-serif'],
+        serif: ['ui-serif', 'New York', 'Georgia', 'serif'],
         mono: ['ui-monospace', 'SF Mono', 'Menlo', 'monospace']
       }
     }

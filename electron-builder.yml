@@ -1,4 +1,4 @@
-appId: com.fieldnotes.app
+appId: com.archive.app
 productName: Archive
 copyright: Copyright © 2026
 
@@ -18,5 +18,9 @@ mac:
   target: dir
   icon: build/icon.icns
   category: public.app-category.productivity
-  identity: null
+  # Ad-hoc signed: macOS needs a valid signature to remember camera access.
+  identity: '-'
   hardenedRuntime: false
+  extendInfo:
+    NSCameraUsageDescription: Archive uses the camera to record a video for an entry.
+    NSMicrophoneUsageDescription: Archive uses the microphone to record a video for an entry.
